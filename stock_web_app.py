@@ -184,7 +184,14 @@ def merged_search_snapshots(primary_snapshots: list, data_dir) -> tuple[list, st
         if search_market_allowed(item.market)
     ]
     by_code = {item.code: item for item in universe_snapshots}
-    by_code.update({item.code: item for item in primary_snapshots})
+    for item in primary_snapshots:
+        base = by_code.get(item.code)
+        if base is None:
+            by_code[item.code] = item
+            continue
+        name = item.name if item.name and item.name != item.code else base.name
+        market = base.market if item.market == "KIS" and base.market else item.market or base.market
+        by_code[item.code] = replace(item, name=name, market=market)
     return list(by_code.values()), universe_csv.name
 
 
@@ -1223,7 +1230,7 @@ function renderRows(items) {
   document.querySelector("#rows").innerHTML = currentItems.map(item => `
     <tr class="stock-row" onclick="openDetail('${item.code}')">
       <td>${item.rank}</td>
-      <td><b>${esc(item.name)}</b><br><span class="note">${esc(item.code)} · ${esc(item.market)}</span></td>
+      <td><b>${esc(item.name || item.code)}</b><br><span class="note">${esc(item.code)} · ${esc(item.market)}</span></td>
       <td><b>${esc(item.sector)}</b><br><span class="note">${esc(item.theme)}</span></td>
       <td><span class="rec ${recClass(item.recommendation)}">${esc(item.recommendation)}</span><br><span class="note">위험 ${esc(item.risk)}</span></td>
       <td><span class="action ${actionClass(item.tradeAction)}">${esc(item.tradeAction || "보류")}</span><br><span class="note">${esc(item.tradeReason || "")}</span></td>
@@ -1241,9 +1248,18 @@ function renderRows(items) {
 function mergeDetailedItem(item) {
   if (!item || !item.code) return item;
   item.detailReady = true;
+  const mergeClean = (base, detail) => {
+    const merged = {...base, ...detail};
+    if (!detail.name || detail.name === detail.code) merged.name = base.name || detail.name || detail.code;
+    if (!detail.market || detail.market === "KIS") merged.market = base.market || detail.market || "";
+    if (!detail.sector || detail.sector === "기타") merged.sector = base.sector || detail.sector || "기타";
+    if (!detail.theme || detail.theme === "개별 모멘텀") merged.theme = base.theme || detail.theme || "개별 모멘텀";
+    return merged;
+  };
+  item = mergeClean(searchableItems.find(x => x.code === item.code) || currentItems.find(x => x.code === item.code) || rankedItems.find(x => x.code === item.code) || {}, item);
   const mergeInto = list => {
     const idx = list.findIndex(x => x.code === item.code);
-    if (idx >= 0) list[idx] = {...list[idx], ...item};
+    if (idx >= 0) list[idx] = mergeClean(list[idx], item);
     else list.unshift(item);
   };
   mergeInto(rankedItems);
@@ -1292,7 +1308,7 @@ async function runStockSearch(autoOpen = true) {
   renderRows(matches.slice(0, 40));
   document.querySelector("#searchResults").innerHTML = matches.length ? matches.slice(0, 8).map(item => `
     <div class="search-card" onclick="openDetail('${item.code}')">
-      <b>${esc(item.name)} (${esc(item.code)})</b>
+      <b>${esc(item.name || item.code)} (${esc(item.code)})</b>
       <span>${price(item.close)} · ${rate(item.changeRate)} · ${esc(item.tradeAction || "보류")} · ${Number(item.discoveryScore || 0).toFixed(1)}점</span>
     </div>
   `).join("") : `<div class="search-card"><b>검색 결과 없음</b><span>종목코드 6자리로 검색하면 KIS 현재가 조회를 시도합니다.</span></div>`;
@@ -1399,7 +1415,7 @@ async function openDetail(code) {
   currentDetailCode = code;
   const pro = item.pro || {};
   const indicators = pro.indicators || {};
-  document.querySelector("#d-title").textContent = `${item.name} (${item.code})`;
+  document.querySelector("#d-title").textContent = `${item.name || item.code} (${item.code})`;
   document.querySelector("#d-sub").textContent = `${item.market} · ${(item.tags || []).join(" · ") || "신호 없음"} · ${pro.bias || "단일종목 분석"}`;
   document.querySelector("#d-rec").innerHTML = `<span class="rec ${recClass(item.recommendation)}">${item.recommendation}</span>`;
   document.querySelector("#d-action").innerHTML = `<span class="action ${actionClass(item.tradeAction)}">${item.tradeAction || "보류"}</span><br><span class="note">${esc(item.tradeReason || "")}</span>`;

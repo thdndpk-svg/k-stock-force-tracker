@@ -7,6 +7,8 @@ from pathlib import Path
 
 from data_loader import discover_market_csv, discover_search_universe_csv
 from kis_supply import aggregate_supply_rows
+from models import StockSnapshot
+from stock_web_app import merged_search_snapshots
 
 
 class DataPipelineTest(unittest.TestCase):
@@ -42,6 +44,35 @@ class DataPipelineTest(unittest.TestCase):
             (data_dir / "data_2203_20260619.csv").write_text("code,name\n000660,SK하이닉스\n", encoding="utf-8")
 
             self.assertEqual(discover_search_universe_csv(data_dir).name, "data_2203_20260619.csv")
+
+    def test_search_universe_preserves_name_when_kis_name_is_code(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            (data_dir / "data_2203_20260619.csv").write_text(
+                "code,name,market,close,change_rate,open,high,low,volume,trading_value\n035720,카카오,KOSPI,60000,1,60000,61000,59000,100,6000000\n",
+                encoding="utf-8",
+            )
+            primary = StockSnapshot(
+                code="035720",
+                name="035720",
+                market="KIS",
+                trade_date=date(2026, 7, 2),
+                open=61000,
+                high=62000,
+                low=60000,
+                close=61500,
+                prev_close=60000,
+                volume=200,
+                trading_value=12_300_000,
+                change_rate=2.5,
+            )
+
+            snapshots, _ = merged_search_snapshots([primary], data_dir)
+            merged = next(item for item in snapshots if item.code == "035720")
+
+            self.assertEqual(merged.name, "카카오")
+            self.assertEqual(merged.market, "KOSPI")
+            self.assertEqual(merged.close, 61500)
 
 
 if __name__ == "__main__":
