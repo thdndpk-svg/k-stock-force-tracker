@@ -102,7 +102,7 @@ ul { margin:9px 0 0; padding-left:18px; color:#334155; font-size:13px; line-heig
 <body>
 <nav id="switcher">
 <div class="brand"><svg width="30" height="29" viewBox="0 0 30 29" fill="none" stroke="#44e0c3" stroke-width="4"><path d="M3 24V14M11 27V6M19 21V11M27 16V1"/></svg>K-STOCK <span>FORCE</span></div>
-<div><button id="classic">주식 분석</button><button id="quant">ABC 모의검증</button></div>
+<div><button id="classic">주식 분석</button><button id="quant">ABC 모의검증</button><button id="usnav">미국 반응주</button></div>
 <time id="kst"></time>
 </nav>
 <style>
@@ -956,5 +956,83 @@ setInterval(refreshQ,20000);health();route();
 })();
 
 </script>
+<style>
+body.world{background:#080e18}
+body.world main,body.world header,body:not(.world) #discovery{display:none}
+#discovery{max-width:1150px;margin:auto;color:#e0ecfa;padding:20px 14px 70px;font-size:14px;line-height:1.65;letter-spacing:-.2px;font-variant-numeric:tabular-nums}
+#discovery h2{margin:0;font-size:24px}#discovery h3{margin:0;font-size:17px}
+#discovery small,#discovery summary,#discovery .hint{color:#afc1d8;font-size:13px}
+#discovery b{color:#48e4c3}#discovery button,#discovery select{border:1px solid #34445b;background:#172439;color:#e0ecfa;font-size:14px;border-radius:8px;padding:10px;cursor:pointer}
+#discovery button[aria-pressed=true]{background:#123331;color:#49e4c3;border-color:#49e4c3}
+#discovery .rowus{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap}
+#usboard{background:linear-gradient(115deg,#123834,#101b30);border:1px solid #275062;padding:17px;margin:14px 0;border-radius:13px}
+#usboard strong{font-size:21px}
+#uslist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
+#uslist article{background:#101a29;border:1px solid #243246;border-radius:12px;padding:15px}
+#discovery .usnums{display:grid;grid-template-columns:repeat(3,1fr);margin:12px 0;gap:8px}
+#uslist strong{display:block;font-size:18px}
+#discovery summary{cursor:pointer}
+#discovery .usbar{margin:5px 0;height:5px;border-radius:3px;background:#26354c;overflow:hidden}
+#discovery .usbar i{display:block;height:100%;background:#49e4c3}
+#discovery .ucheck{border-top:1px solid #2a3c51;padding-top:9px}
+@media(max-width:720px){#uslist{grid-template-columns:1fr}#switcher .brand{font-size:0;gap:0}#switcher .brand span,#kst{display:none}#switcher button{font-size:13px;padding:0 7px}#discovery button{font-size:12px;padding:8px}#discovery small{font-size:12px}}
+@media(max-width:360px){#switcher .brand{display:none}#switcher{justify-content:center}}
+</style>
+<section id="discovery">
+<b>US → KRX　/　MARKET RESEARCH</b>
+<div class="rowus"><h2>미국발 반응주 발굴</h2><button id="usload">↻ 새로고침</button></div>
+<div class="hint" id="usstamp" role="status">분석 자료 확인 중</div>
+<div id="usboard"><div class="rowus"><select aria-label="미국 선행 종목" id="usdriver"><option>마이크론</option></select><strong id="usevent"></strong></div><div id="usdesc"></div><small id="ustime"></small></div>
+<div class="rowus"><div id="usviews"><button>시초가 반응</button> <button>장중 추가 상승</button> <button>종가 반응</button></div><label><input type="checkbox" style="width:auto;min-width:0" id="usfilter"> 검증 구간도 시장 상회</label></div>
+<p id="usbase" class="hint"></p><div id="uslist"></div>
+<details><summary>어떤 종목을 어떻게 골랐나요?</summary>
+<p>현재 시가총액 상위 종목 중 코스피·코스닥에서 각각 최대 100종목을 조사합니다. 미국 정규장과 선물 거래일의 확정 일봉을 다음 국내 거래일에 한 번만 연결합니다. 국내 휴장 중 여러 미국 거래일이 있으면 복리로 합칩니다. 선물은 일봉 기준으로 한국장 직전 실시간 선물 변동과 다릅니다.</p>
+<p>앞 75%에서 기준 이상 오른 사례가 12회 이상, 그 외 비교일이 40회 이상이어야 합니다. 같은 시장 분석 종목의 동일 가중 평균을 뺀 뒤, 조건일과 비교일의 평균 차이를 구합니다. 이 차이와 조건일 평균 수익률이 모두 양수인 후보만 표본 수로 보정해 상위 12개를 표시합니다. 뒤 25%는 순위 선정에 쓰지 않습니다.</p>
+<p>검증 구간도 시장 상회 필터는 검증 사례 5회 이상이면서 평균 수익률과 시장 대비 평균이 모두 양수인 경우입니다. 현재 종목 기준의 과거 분석이라 생존 편향과 우연한 동반 상승이 있을 수 있습니다. 인과관계나 매매 수익을 보장하지 않습니다. 비용 차감 전이며 ABC 계좌·푸시에는 반영되지 않습니다.</p>
+<small>자료 출처　한국투자증권 종목 마스터 · 네이버 금융 · Yahoo Finance</small></details>
+</section>
+<script>
+(()=>{
+const e=id=>document.getElementById(id), buttons=[...e('usviews').children];
+let info,view=0,fetching=false;
+const fmt=(x,s='%')=>Number.isFinite(x)?(x>0?'+':'')+x.toFixed(2)+s:'—';
+const safe=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+function render(){
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',view===i));
+ if(!info)return;
+ const key=e('usdriver').value,g=info.drivers[key],p=g.pending;
+ e('usevent').textContent=p?fmt(p[1])+(p[1]>=g.threshold?' · 기준 충족':' · 기준 미달'):'새 미국 종가 대기';
+ e('usevent').style.color=p&&p[1]>=g.threshold?'#57f0c9':'#e0ecfa';
+ e('usdesc').textContent=g.label+' ≥ +'+g.threshold+'% · 과거 '+g.n+'회 · 최근 반응 관측일 '+(g.last||'없음');
+ e('ustime').textContent='미국 거래일 '+g.latest+' · '+(p?'국내 마지막 정산 이후 미국 '+p[2]+'거래일 합산':'마지막 국내 종가까지 반영')+' · 일봉 기준';
+ e('usbase').textContent=['전일 종가 → 다음 시초가 · 개장 전 이미 반영된 상승분','시초가 → 당일 종가 · 개장 후 추가로 오른 폭','전일 종가 → 당일 종가 · 갭과 장중 변동 합산'][view]+'　|　검증 시작 '+info.cut;
+ const rows=g.top[view].map((r,i)=>({...r,i})).filter(r=>!e('usfilter').checked||r.vn>=5&&r.va>0&&r.ve>0);
+ e('uslist').innerHTML=rows.map(r=>'<article><div class="rowus"><h3><b>'+String(r.i+1).padStart(2,'0')+'</b>　'+safe(r.name)+'</h3><small>'+safe(r.market)+' · '+safe(r.code)+'</small></div>'+
+ '<div class="usnums"><div><small>상승 빈도</small><strong>'+r.rate+'%</strong></div><div><small>평균 반응</small><strong>'+fmt(r.avg)+'</strong></div><div><small>초과 반응 차이</small><strong style="color:#49e4c3">'+fmt(r.edge,'%p')+'</strong></div></div>'+
+ '<div class="usbar"><i style="width:'+Number(r.rate)+'%"></i></div><small>탐색 '+r.n+'회 · 비교일 상승 '+r.normal+'% · 중앙값 '+fmt(r.med)+'</small>'+
+ '<div class="ucheck"><b>이후 검증 '+r.vn+'회</b>　'+(r.vn?'상승 '+r.vr+'% · 평균 '+fmt(r.va):'표본 없음')+'<br><small>같은 시장 대비 '+fmt(r.ve,'%p')+(r.vn<5?' · 표본 부족':'')+'</small></div></article>').join('')||'<p>조건을 충족한 종목이 없습니다.</p>';
+}
+async function load(){
+ if(location.hash!=='#us'||fetching||document.hidden)return;
+ fetching=true;
+ try{
+ const response=await fetch('https://raw.githubusercontent.com/thdndpk-svg/k-stock-force-tracker/abc20-results-20261221/us-reaction.json?v='+Math.floor(Date.now()/300000),{cache:'no-store',signal:AbortSignal.timeout(15000)});
+ if(!response.ok)throw Error();
+ const data=await response.json(),prev=e('usdriver').value;
+ if(!data.drivers?.MU)throw Error();
+ info=data;
+ e('usdriver').replaceChildren(...Object.entries(data.drivers).map(([k,v])=>new Option(v.label+' · '+k,k)));
+ e('usdriver').value=data.drivers[prev]?prev:'MU';
+ e('usstamp').textContent=(Date.now()-Date.parse(data.updated)>36*3600000?'갱신 지연 · ':'')+'국내 '+data.coverage+'/'+data.target+'종목 · '+data.start+' ~ '+data.end+' · 갱신 '+data.updated.slice(0,16).replace('T',' ')+' KST'+(data.missing.length?' · 미수집 '+data.missing.join(', '):'');
+ render();
+ }catch{e('usstamp').textContent=info?'갱신 실패 · 이전 분석 표시 중':'첫 집계 대기 또는 조회 실패 · 잠시 후 다시 확인하세요.'}
+ finally{fetching=false}
+}
+function switchPage(){const on=location.hash==='#us';document.body.classList.toggle('world',on);e('usnav').setAttribute('aria-pressed',on);if(on)load()}
+e('usnav').onclick=()=>location.hash='us';e('usdriver').onchange=e('usfilter').onchange=render;e('usload').onclick=load;
+buttons.forEach((b,i)=>b.onclick=()=>{view=i;render()});window.addEventListener('hashchange',switchPage);document.addEventListener('visibilitychange',load);setInterval(load,300000);render();switchPage();
+})();
+</script>
+
 </body>
 </html>
