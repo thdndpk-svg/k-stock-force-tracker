@@ -47,13 +47,17 @@ class Relay:
         if self.queue.full(): self.queue.get_nowait()
         self.queue.put_nowait(packet)
         targets=[]
+        detected={}
         for t,sector,kinds,a,b,*why in data["recent"]:
             if t==now and {"A","C"}.intersection(kinds.split("+")):
                 title=(why[0]+" · 미상승 · "+sector) if why and why[0] else sector
                 targets.append([t,title,kinds,a,b])
+                from cloud_abc import NAMES
+                key=(t,list(NAMES.values()).index(a)) if a in NAMES.values() else None
+                if key in e.signal_times:detected[b]=e.signal_times[key][-1]
         if targets:
             if self.outbox.full(): self.outbox.get_nowait()
-            self.outbox.put_nowait((now,self.sign(dict(day=self.day,sec=now,recent=targets))))
+            self.outbox.put_nowait((now,self.sign(dict(day=self.day,sec=now,detected=detected,recent=targets))))
 
     def sign(self,data):
         from cryptography.hazmat.primitives.asymmetric import ec,utils

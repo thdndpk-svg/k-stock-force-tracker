@@ -56,13 +56,19 @@ async function signal(x:any){
  const kinds=types.split("+");
  if(sec!==m.sec||!(kinds.includes("A")||kinds.includes("C")))continue;
  const id=sec+"-"+follow;
- const claimed=await db`insert into abc_push.delivery(event_id,state) values(${id},'pending') on conflict do nothing returning event_id`;
+ const receipt=crypto.randomUUID();
+ const digest=await hash(receipt);
+ const det=m.detected?.[follow];
+ const detected=Number.isSafeInteger(det)&&Math.abs(det-sec*1000)<3000?det:null;
+ const kind=sector.includes("무기한↑")?"perp":sector.includes("선물↑")?"cme":sector.includes("미국 반응")?"us":"abc";
+ const claimed=await db`insert into abc_push.delivery(event_id,state,receipt_hash,detected_ms,source_kind) values(${id},'pending',${digest},${detected},${kind}) on conflict do nothing returning event_id`;
  if(!claimed.length)continue;
  const type=kinds.includes("C")?"C":"A";
  const tm=new Date(sec*1000+32400000).toISOString().slice(11,19);
  let status=0;
- try{status=await deliver(device.subscription,{title:follow+" 포착 · "+type+"형",body:sector+" · "+lead+" → "+follow+" · "+tm+" KST · 모의검증",tag:id})}catch{}
- await db`update abc_push.delivery set state=${String(status)} where event_id=${id}`;
+ const sent=Date.now();
+ try{status=await deliver(device.subscription,{receipt,title:follow+" 포착 · "+type+"형",body:sector+" · "+lead+" → "+follow+" · "+tm+" KST · 모의검증",tag:id})}catch{}
+ await db`update abc_push.delivery set state=${String(status)},sent_ms=${sent} where event_id=${id}`;
  if(status>=200&&status<300)count++;
  }
  return reply({state:"processed",count});
@@ -73,6 +79,16 @@ Deno.serve(async req=>{
  try{
  const raw=await req.text();if(raw.length>16000)return reply({},400);
  const x=JSON.parse(raw);
+ if(x.op==="receipt"){
+ if(req.headers.get("origin")!==origin||typeof x.receipt!=="string"||!/^([a-f0-9-]{36})$/.test(x.receipt))return reply({},403);
+ const now=Date.now();
+ if(!Number.isSafeInteger(x.rx)||Math.abs(now-x.rx)>300000||
+ (x.shown!==null&&(!Number.isSafeInteger(x.shown)||x.shown<x.rx||x.shown-x.rx>60000)))return reply({},400);
+ const digest=await hash(x.receipt);
+ await db`update abc_push.delivery set phone_ms=${x.rx},shown_ms=${x.shown},ack_at=now(),receipt_hash=null
+ where receipt_hash=${digest} and ack_at is null and created>now()-interval '5 minutes'`;
+ return reply({ok:true});
+ }
  if(x.op==="signal")return await signal(x);
  if(x.op==="key"){
  const k=await vapid();

@@ -21,8 +21,9 @@
  stat.textContent='안드로이드 Chrome에서 앱 주소를 직접 열어 주세요.';on.hidden=pin.hidden=true;return;
  }
  async function setup(){
- reg=await navigator.serviceWorker.register('./abc-sw.js',{scope:'./'});
+ reg=await navigator.serviceWorker.register('./abc-sw.js',{scope:'./',updateViaCache:'none'});
  reg=await navigator.serviceWorker.ready;
+ await reg.update().catch(()=>{});
  }
  on.onclick=task(async()=>{
  const invite=pin.value.trim().toLowerCase();
