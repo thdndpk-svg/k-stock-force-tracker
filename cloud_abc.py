@@ -5,6 +5,7 @@ from statistics import correlation, StatisticsError, fmean, pstdev
 from math import log
 import asyncio
 import abc_overseas as overseas
+import us_watch
 from abc_perps import Perps
 import json
 import os
@@ -112,6 +113,7 @@ class Engine:
         self.begin,self.end=begin,end
         self.latest={}
         self.us=overseas.Context()
+        self.equities=us_watch.Tape()
         self.perps=Perps()
         self.series={s:deque(maxlen=121) for s,*_ in PAIRS}
         self.last=None
@@ -135,6 +137,7 @@ class Engine:
     def reset(self):
         self.latest.clear()
         self.us.clear()
+        self.equities.reset()
         self.baseline.clear()
         self.crossed.clear()
         for h in self.series.values(): h.clear()
@@ -211,6 +214,13 @@ class Engine:
                     self.count["P"]+=1
                     self.open.append(dict(kind="P",code=b,signal=now,done=set()))
                     reason=reason.removesuffix(" · 미국 반응")+" · "+"/".join(trending)+" 무기한↑"
+            idx=list(NAMES).index(b)%2
+            if ("A" in k or "C" in k) and len(self.series[s])>=121 and self.us.flat.get(b) and self.series[s][-1][idx]<=self.series[s][-61][idx]:
+                hits=self.equities.confirmed(s,now)
+                if hits:
+                    reason=("미국 실시간 "+"/".join(hits)+"↑"+(" · "+reason if reason else ""))
+                    self.count["U"]+=1
+                    self.open.append(dict(kind="U",code=b,signal=now,done=set()))
             self.recent.append((now,s,"+".join(k),NAMES[a],NAMES[b],reason))
         self.recent=self.recent[-12:]
         self.signal_times={k:v for k,v in self.signal_times.items() if now-k[0]<=10}
@@ -249,7 +259,7 @@ class Engine:
         metrics={}
         sectors={}
         sector_for={code:s for s,a,b in PAIRS for code in (a,b)}
-        for k in "ABCXP":
+        for k in "ABCXPU":
             for m in MINS:
                 values=sorted(self.results[k+str(m)])
                 for _,code,_,gross in values:
@@ -272,7 +282,7 @@ class Engine:
                 metrics[k+str(m)]=dict(total=self.count[k],done=len(values),
                     hits=sum(x[-1]>0 for x in values),wins=sum(x[-1]>COST for x in values),
                     net=sum(x[-1]-COST for x in values),trades=trades,balance=balance,high=high,low=low,dd=dd)
-        return dict(perps=self.perps.status(time.time()),overseas=self.us.status(self.last or 0,NAMES),mobile_check=dict(status=self.monitor_status,samples=list(self.display_samples)),chart=self.chart(),metrics=metrics,sectors=sectors,received=self.received,seconds=self.seconds,ready=self.ready,
+        return dict(equities=self.equities.snapshot(self.last or 0),perps=self.perps.status(time.time()),overseas=self.us.status(self.last or 0,NAMES),mobile_check=dict(status=self.monitor_status,samples=list(self.display_samples)),chart=self.chart(),metrics=metrics,sectors=sectors,received=self.received,seconds=self.seconds,ready=self.ready,
                     reconnects=self.reconnects,last_tick=self.last_tick,
                     recent=list(self.recent))
 
@@ -298,6 +308,7 @@ def combine(parts):
     for p in parts:
         for k in ("seconds","ready","received","reconnects"): out[k]+=p[k]
         out["last_tick"]=max(out["last_tick"],p["last_tick"])
+        out["equities"]=p.get("equities",{})
         out["perps"]=p.get("perps","")
         out["overseas"]=p.get("overseas","")
         out["recent"]=(out["recent"]+p["recent"])[-12:]
@@ -377,6 +388,8 @@ async def feed(e,day,probe=False,futures_only=False):
                  "body":{"input":{"tr_id":TR,"tr_key":code}}}
             await ws.send(json.dumps(msg))
             await asyncio.sleep(.08)
+        if not futures_only and not probe:
+            await us_watch.subscribe(ws,token,e.equities.keys)
         pending=set()
         kr_ack=futures_only
         if futures_only or (not separate() and not e.us.disabled):
@@ -396,6 +409,8 @@ async def feed(e,day,probe=False,futures_only=False):
                 data=json.loads(raw)
                 if data["header"]["tr_id"]=="PINGPONG":
                     await ws.pong(raw.encode())
+                elif data["header"]["tr_id"]==us_watch.TR:
+                    e.equities.ack(data)
                 elif data["header"]["tr_id"]==overseas.FTR:
                     code=data["header"].get("tr_key","").strip()
                     if code in pending:
@@ -422,7 +437,9 @@ async def feed(e,day,probe=False,futures_only=False):
                     kr_ack=True
                 if probe and kr_ack and not pending:return
             elif not probe:
-                if raw.startswith("0|"+overseas.FTR+"|"):
+                if raw.startswith("0|"+us_watch.TR+"|") and not futures_only:
+                    e.equities.ingest(raw,time.time())
+                elif raw.startswith("0|"+overseas.FTR+"|"):
                     e.us.feed(raw,time.time())
                 elif not futures_only:
                     for code,when,price,vol,flat in ticks(raw,day,True):

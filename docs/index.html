@@ -102,9 +102,39 @@ ul { margin:9px 0 0; padding-left:18px; color:#334155; font-size:13px; line-heig
 <body>
 <nav id="switcher">
 <div class="brand"><svg width="30" height="29" viewBox="0 0 30 29" fill="none" stroke="#44e0c3" stroke-width="4"><path d="M3 24V14M11 27V6M19 21V11M27 16V1"/></svg>K-STOCK <span>FORCE</span></div>
-<div><button id="classic">주식 분석</button><button id="quant">ABC 모의검증</button><button id="usnav">미국 반응주</button></div>
+<div><button id="classic">주식 분석</button><button id="quant">ABC 모의검증</button><button id="usnav">미국 반응주</button><button id="watchnav">미국 실시간</button></div>
 <time id="kst"></time>
 </nav>
+<style>
+body.watch{background:#080e18}
+body.watch header,body.watch main,body:not(.watch) #watchpanel{display:none}
+#watchpanel{margin:auto;padding:22px 4%;max-width:1240px;color:#e6edf9;line-height:1.6}
+#watchpanel small,#watchpanel p{color:#a8bed2}
+#watchpanel h2{color:white;margin:0;font-size:25px}
+#watchpanel .stripe{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px}
+#watchpanel .mint{color:#4de5c2}
+#watchpanel .fall{color:#ff938e}
+#watchcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
+#watchcards article,#watchsummary{padding:16px;border-radius:14px;border:1px solid #254056;background:linear-gradient(120deg,#132537,#0e1727)}
+#watchsummary{margin:14px 0;background:#0c242b}
+#watchpanel .moves{display:flex;gap:26px;margin:8px 0}
+#watchpanel strong{font-size:21px;font-variant-numeric:tabular-nums}
+#watchpanel svg{width:100%;height:78px;display:block}
+#watchpanel .wait{display:grid;place-items:center;background:#0c1522;height:78px;font-size:13px;color:#9cb2c9;border-radius:8px}
+#watchpanel a{color:#5ce8cc}
+@media(max-width:900px){#switcher .brand,#kst{display:none}#switcher{justify-content:center;padding:0 2px}#switcher>div:last-of-type{display:flex;width:100%}#switcher button{flex:1;white-space:nowrap;font-size:clamp(11px,3.1vw,14px);padding:0 2px}}
+@media(max-width:680px){#watchcards{grid-template-columns:1fr}}
+</style>
+<section id="watchpanel">
+<div class="stripe"><h2>미국 주식 실시간</h2><button id="watchreload">↻ 연결 확인</button></div>
+<small>한국투자증권 · 미국 주식 체결 기준 · 한국시간</small>
+<div id="watchsummary"><div class="stripe"><b id="watchstate" class="mint">연결 확인 중</b><span id="watchtime"></span></div><div id="watchalert"></div><small id="watchresult"></small></div>
+<div id="watchcards"></div>
+<p>그래프는 탭을 연 뒤 최근 5분 동안의 1분 변동률입니다. 체결이 3초 넘게 없으면 실시간 표시와 신호를 중단합니다. 거래가 드문 종목은 값이 비어 있을 수 있어요.</p>
+<details><summary>감시 시간과 후발주 알림 기준</summary><p>평일 17시~다음 날 08시 미국장 수집을 예약합니다. 국내 ABC 20거래일에는 09시~15시 20분 수집기에서 미국 주간거래 체결도 받습니다. 실제 거래 시간, 휴장 및 수집기 시작 시각에 따라 달라질 수 있습니다.</p>
+<p>미국 주식이 60초 동안 0.10% 이상 상승하고, 연결된 국내 업종에서 전일 종가와 1분 전 가격 이하인 후발주가 A·C 조건을 충족하면 기존 알림에 미국 종목 코드를 함께 표시합니다. 업종 연결은 검증용 가설입니다. 미국장 종료 후에는 <a href="#us">미국 반응주</a>의 장전 분석도 별도로 사용합니다.</p></details>
+</section>
+
 <style>
 #switcher{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:0 max(4%,(100% - 1390px)/2);height:64px;background:#0b121e;color:#eff7ff;border-bottom:1px solid #233043}
 #switcher .brand{display:flex;align-items:center;gap:7px;font:bold 16px Arial;letter-spacing:1px}
@@ -220,7 +250,7 @@ header{top:54px}
 <b style="color:#60e2ca">Trade[XYZ] · 무기한선물</b>
 <div id="perpsq">XYZ100 · SP500 국내 장중 연동 대기</div>
 <div id="perpstats"></div><small>최우선 매수·매도 호가의 중간값 기준</small></div>
-<div id="overstats"></div>
+<div id="overstats"></div><div id="equitystats"></div><a href="#uslive" style="color:#52e1c7">미국 실시간 감시 열기 →</a>
 <details><summary>후발주 알림 기준</summary>
 <small>ABC 18종목 중 미국 주식·지수 상승 후 장중 반응 상위 12위 이내, 이후 검증 5건 이상에서 평균 상승 및 시장 상회. 전일 종가와 60초 전 가격 이하인 A·C 후발주에 ‘미국 반응’을 표시합니다. 나스닥100(NQ) 또는 S&amp;P500(ES) 선물이 60초간 0.05% 이상 상승하면 ‘선물↑’로 표시하고 동시 충족 성과에 포함합니다. Hyperliquid의 XYZ100과 SP500 무기한선물도 같은 상승 기준으로 ‘무기한↑’를 표시합니다. CME NQ·ES와 다른 상품이며 성과는 별도 집계합니다. 한 신호가 두 조건을 모두 충족할 수 있습니다. 각 시세가 3초 넘게 지연되면 해당 표시를 중단합니다. A·C 동시 포착은 한 건으로 정산하며 별도 실주문은 없습니다.</small></details>
 </section><div id="strategies"></div><div class="notice" id="leadq"></div></div>
@@ -756,9 +786,69 @@ function noteLag(f,rx){
  }));
 }
 
+const watching=()=>location.hash==='#uslive'&&!document.hidden;
+const stocks={MU:'마이크론',NVDA:'엔비디아',AMD:'AMD',AVGO:'브로드컴',TSLA:'테슬라'};
+let night=null,nightBusy=false,nightError=false,previousUS={},nextDaily=0;
+async function latestUS(){
+ if(Date.now()<nextDaily)return;
+ nextDaily=Date.now()+60000;
+ try{
+ const r=await fetch('https://raw.githubusercontent.com/thdndpk-svg/k-stock-force-tracker/abc20-results-20261221/us-reaction.json?v='+Math.floor(Date.now()/300000),{cache:'no-store',signal:AbortSignal.timeout(8000)});
+ if(r.ok)previousUS=(await r.json()).drivers||{};
+ }catch{}
+}
+async function fetchNight(){
+ if(!watching()||nightBusy)return;
+ nightBusy=true;latestUS();
+ try{
+ const res=await fetch('https://raw.githubusercontent.com/thdndpk-svg/k-stock-force-tracker/abc20-results-20261221/us-watch.json?v='+Math.floor(Date.now()/20000),{cache:'no-store',signal:AbortSignal.timeout(10000)});
+ night=res.ok?await res.json():null;
+ nightError=!res.ok&&res.status!==404;
+ }catch{nightError=true}finally{nightBusy=false;updateQ()}
+}
+function watchGraph(s){
+ const now=Date.now()/1000;
+ const points=liveRows.filter(r=>now-r.sec<=300&&Number.isFinite(r.equities?.rows?.[s]?.[1])).map(r=>[r.sec,r.equities.rows[s][1]]);
+ if(points.length<2)return '<div class="wait">1분 변동률 표본 대기</div>';
+ const max=Math.max(.10,...points.map(p=>Math.abs(p[1])));
+ const start=Math.max(now-300,Math.min(now-30,points[0][0]));
+ const path=points.map(([t,v],i)=>(i&&t-points[i-1][0]<=4?'L':'M')+((t-start)/(now-start)*380).toFixed(1)+' '+(40-v*35/max).toFixed(1)).join(' ');
+ return '<svg viewBox="0 0 380 80" preserveAspectRatio="none" aria-label="1분 상승률 추이"><path d="M0 40H380" stroke="#41627c" stroke-dasharray="3 4"/><path d="'+path+'" stroke="#45e4c3" stroke-width="2.5" fill="none"/></svg>';
+}
+function watchPaint(){
+ const now=Date.now()/1000;
+ const f=packet&&Math.abs(Date.now()-packet.sent)<3500?packet:null;
+ const data=f?.equities;
+ const pct=n=>Number.isFinite(n)?(n>0?'+':'')+n.toFixed(3)+'%':'—';
+ let count=0;
+ $('watchcards').innerHTML=Object.entries(stocks).map(([s,name])=>{
+ const [ts,v,w,state]=data?.rows?.[s]||[];
+ const live=!!ts&&now-ts>=0&&now-ts<=3;
+ if(live)count++;
+ const a=live?v:null,b=live?w:null;
+ const prior=previousUS[s]?.pending;
+ const closeLine=prior&&Number.isFinite(prior[1])?'<small>미국 '+escQ(prior[0])+' 마감 · '+(prior[2]>1?Number(prior[2])+'일 누적 ':'')+pct(prior[1])+'</small>':'';
+ const label=live?(a>=.10?'● 상승 충족':'● 실시간'):ts?'체결 지연':state||'수신 대기';
+ return '<article><div class="stripe"><b>'+name+'　'+s+'</b><small class="'+(live?'mint':'')+'">'+escQ(label)+'</small></div><div class="moves">'+[a,b].map((x,i)=>'<div><small>'+(i?5:1)+'분 변동</small><br><strong class="'+(x>0?'mint':x<0?'fall':'')+'">'+pct(x)+'</strong></div>').join('')+'</div>'+watchGraph(s)+closeLine+'<div class="stripe"><small>최근 체결 '+tm(ts)+'</small><small>→ '+(s==='TSLA'?'자동차 · 2차전지':'반도체')+'</small></div></article>'
+ }).join('');
+ $('watchstate').textContent=data?(data.session==='RBAQ'?'미국 주간거래':'미국장')+' · 실시간 '+count+'/5':nightError?'연결 확인 필요':'수집 대기 · 실시간 체결 미확인';
+ $('watchtime').textContent=f?'중계 '+tm(f.sec):'';
+ const recent=(f?.recent||[]).filter(r=>r[5]?.includes('미국 실시간')&&now-r[0]<=12);
+ $('watchalert').textContent=recent.map(r=>r[5]+' · '+r[3]+' → '+r[4]).join(' / ')||'실시간 연계 후발주 신호 대기';
+ const last=book[latest()]?.today?.metrics?.U1;
+ $('watchresult').textContent=last?latest()+' · 연계 '+last.total+'건 · 1분 정산 '+last.done+'건 · 적중 '+rate(last.hits,last.done):'ABC 국내 장중 신호만 휴대폰으로 발송';
+}
+$('watchnav').onclick=()=>location.hash='uslive';
+$('watchreload').onclick=()=>{disconnectQ();nextTry=0;fetchNight();refreshQ()};
+setInterval(fetchNight,20000);
+document.addEventListener('visibilitychange',fetchNight);
+
 function linkQ(){
- const d=current(),c=d?.relay;
- const id=activeQ()&&c&&!d.closed&&d===book[latest()]&&Math.abs(Date.now()/1000-d.published)<300?c.verify:'';
+ const d=watching()?book[latest()]:current();
+ const daytime=d?.relay&&!d.closed&&d===book[latest()]&&Math.abs(Date.now()/1000-d.published)<300;
+ const after=watching()&&!daytime&&night?.end>Date.now()/1000;
+ const c=after?night.relay:d?.relay;
+ const id=(activeQ()||watching())&&c&&(after||daytime)?c.verify:'';
  if(id!==identity){disconnectQ();identity=id;nextTry=0}
  if(!id||sock||Date.now()<nextTry)return;
  nextTry=Date.now()+5000;
@@ -782,16 +872,19 @@ function linkQ(){
  const {msg,sig}=r.payload.payload;
  if(!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},await key,bytesQ(sig),new TextEncoder().encode(msg)))return;
  const f=JSON.parse(msg);
- if(ws!==sock||f.day!==$('qday').value||f.sec<=(packet?.sec||0)||Math.abs(Date.now()-f.sent)>3500||f.changes.length!==18)return;
+ if(ws!==sock||f.sec<=(packet?.sec||0)||Math.abs(Date.now()-f.sent)>3500)return;
+ if(after){if(!watching()||f.equities?.session!=='DNAS')return}
+ else if(f.day!==(watching()?latest():$('qday').value)||f.changes?.length!==18)return;
  lastRx=Date.now();packet=f;
  liveRows.push(f);liveRows=liveRows.filter(v=>f.sec-v.sec<=900);
- updateQ();noteLag(f,arrived);if(liveMode&&!replay){draw();tiles()}
+ updateQ();if(watching())return;noteLag(f,arrived);if(liveMode&&!replay){draw();tiles()}
  }catch{}
  };
 }
 function updateQ(){
  linkQ();
  if(sock&&Date.now()-lastRx>13000){disconnectQ();nextTry=Date.now()+2000}
+ if(watching()){watchPaint();return}
  const d=current(),ok=!!freshQ(),f=packet;
  $('livebar').hidden=!d?.relay||d.closed||d!==book[latest()];
  $('livebar').style.color=ok?colors[0]:colors[2];
@@ -868,7 +961,7 @@ function performance(){
  '<div class="flex"><small>기초 '+(valid||!d?wonQ(start):'—')+'</small><span>정산 잔고 '+(valid?wonQ(end):'—')+'</span></div>';
  return '<div class="strat"><div class="flex"><strong style="color:'+colors[i]+'">'+k+'　'+['선행·후행','평균회귀','결합'][i]+'</strong><strong>적중 '+rate(h,n)+'</strong></div><div class="bar"><i style="background:'+colors[i]+';width:'+(n?100*h/n:0)+'%"></i></div>'+money+'<div class="flex"><span>평균 순수익 '+pc(net/n)+'</span><span>계좌 '+pc(tr?b-1:NaN)+'</span></div><small>계좌 '+(d?tr+'건':'—')+' · 신호 정산 '+(d?n+' / '+total:'—')+'　순수익 비율 '+rate(w,n)+'　낙폭 '+pc(tr?dd:NaN)+'</small></div>';
  }).join('');
- for(const [key,id,title] of [['P','perpstats','무기한'],['X','overstats','CME']]){
+ for(const [key,id,title] of [['P','perpstats','무기한'],['X','overstats','CME'],['U','equitystats','미국 개별주']]){
  const xs=days.map(v=>v.metrics[key+minute]).filter(Boolean);
  const sumX=k=>xs.reduce((n,v)=>n+v[k],0),doneX=sumX('done');
  $(id).textContent=title+' · '+(all?'누적':'당일')+' '+minute+'분 · 동시 충족 '+sumX('total')+'건 · 정산 '+doneX+'건'+(doneX?' · 적중 '+rate(sumX('hits'),doneX)+' · 평균 순수익 '+pc(sumX('net')/doneX):'');
@@ -938,7 +1031,7 @@ function draw(){
 }
 function renderQ(){updateQ();health();performance();draw();tiles()}
 async function refreshQ(){
- if(busy||document.hidden||!document.body.classList.contains('desk'))return;
+ if(busy||document.hidden||(!activeQ()&&!watching()))return;
  busy=true;$('reloadq').disabled=true;
  try{
  const res=await fetch('https://raw.githubusercontent.com/thdndpk-svg/k-stock-force-tracker/abc20-results-20261221/abc20.json?v='+Math.floor(Date.now()/20000),{cache:'no-store',signal:AbortSignal.timeout(12000)});
@@ -953,7 +1046,9 @@ async function refreshQ(){
 function route(){
  const on=location.hash==='#abc20';
  document.body.classList.toggle('desk',on);
- $('classic').setAttribute('aria-pressed',!on&&location.hash!=='#us');$('quant').setAttribute('aria-pressed',on);
+ $('classic').setAttribute('aria-pressed',!on&&location.hash!=='#us'&&location.hash!=='#uslive');$('quant').setAttribute('aria-pressed',on);
+ document.body.classList.toggle('watch',location.hash==='#uslive');$('watchnav').setAttribute('aria-pressed',location.hash==='#uslive');
+ if(watching()){fetchNight();refreshQ()}
  window.scrollTo(0,0);updateQ();if(on){renderQ();refreshQ()}
 }
 $('classic').onclick=()=>location.hash='stocks-home';$('quant').onclick=()=>location.hash='abc20';
@@ -1051,5 +1146,5 @@ buttons.forEach((b,i)=>b.onclick=()=>{view=i;render()});window.addEventListener(
 })();
 </script>
 
-</body>
+<style>@media(max-width:900px){body #switcher button{padding:0 1px;min-width:0;font-size:clamp(10px,3.15vw,14px)}body #switcher{padding:0 2px}body #switcher .brand{display:none}}</style></body>
 </html>
