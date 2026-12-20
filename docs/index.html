@@ -219,6 +219,32 @@ header{top:54px}
 <div class="tools"><select id="qday" aria-label="거래일"><option>첫 거래일 대기</option></select><select id="qscope" aria-label="성과 기간"><option value="day">당일</option><option value="all">선택일까지 누적</option></select><button id="reloadq">↻ 갱신</button></div></div>
 <div class="notice" id="healthq" role="status">수집 상태 확인 중</div>
 <div id="livebar" hidden style="padding:12px;background:#112838;border-radius:10px;margin-top:10px"><div class="flex"><b id="livestatus"></b><button id="livechoice">실시간 보기</button></div><div id="livealert" aria-live="polite"></div><small>중계 시간은 서버 전송부터 기기 수신까지의 추정치입니다. 성과와 아래 체결 건수는 저장 시점 기준입니다.</small></div>
+<style>
+#budgetBox{background:linear-gradient(120deg,#0e2631,#101b2b);border:1px solid #2c5a62;margin:14px 0;line-height:1.6}
+#budgetBox summary{cursor:pointer;color:#61e2ca;font-weight:700}
+#budgetCards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:10px 0}
+#budgetBox article{background:#0b1624;border:1px solid #263b50;padding:12px;border-radius:10px;overflow-wrap:anywhere}
+#budgetBox .money{font-size:20px;font-weight:bold}
+#budgetBox small{color:#adbed1}
+#budgetForm{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:10px 0}
+#budgetForm input{min-width:85px;max-width:180px;flex:1;text-align:right;background:#081622;color:#fff;font-weight:700}
+#budgetBox select,#budgetBox button{padding:8px 10px}
+#budgetList,#budgetTrades{max-height:260px;overflow:auto}
+#budgetBox .line{padding:7px 0;border-top:1px solid #254052;display:flex;gap:6px;flex-wrap:wrap;justify-content:space-between}
+@media(max-width:750px){#budgetCards{grid-template-columns:1fr}}
+</style>
+<div class="box" id="budgetBox">
+<div class="flex"><h3>내 예산으로 자동 모의투자</h3><small>실주문 없음 · 원 단위</small></div>
+<form id="budgetForm"><label for="budgetCash">시작금</label><input id="budgetCash" type="number" inputmode="numeric" min="1" max="10000000000" step="1" required value="100000"><span>원</span><button>적용</button>
+<select id="budgetHold" aria-label="예산 모의투자 보유 시간"><option value="1">1분</option><option value="3">3분</option><option value="5">5분</option><option value="10">10분</option></select>
+<select id="budgetStrategy" aria-label="후보와 거래 내역 기준"><option value="A">A형 후보</option><option value="B">B형 후보</option><option value="C">C형 후보</option></select></form>
+<div id="budgetState" role="status"></div>
+<div id="budgetCards"></div>
+<details open><summary id="budgetTitle">매수 가능 후보</summary><small id="budgetStamp"></small><div id="budgetList"></div></details>
+<details><summary>모의 매매 내역</summary><div id="budgetTrades"></div></details>
+<details><summary>어떻게 계산하나요?</summary><small>A·B·C별 독립 계좌로 한 번에 한 종목만 보유합니다. 입력한 시작금은 이 기기에만 저장하며 바꾸면 기록된 신호를 처음부터 다시 계산합니다. 기존 18종목과 앱 분석 목록에서 업종별로 고른 추가 후보 최대 9종목을 대상으로 합니다. 추가 후보는 소액 모의검증 전용입니다. 신호 다음 5초 이내의 첫 체결에 왕복 비용 0.30%를 미리 반영해 정수 수량만 매수합니다. 보유시간이 지난 뒤 첫 체결로 정산합니다. 수집 종료 전 보유 시간이 부족한 신호는 건너뛰며 매도 체결이 누락되면 잔액 재사용을 멈춥니다. 호가 잔량·슬리피지·부분 체결은 반영하지 않습니다. 푸시 알림과 아래 기존 수익률 비교는 별도입니다.</small></details>
+</div>
+
 <details id="timingq" class="notice"><summary id="timelast">이 기기의 A·C 신호 표시 시간 · 첫 측정 대기</summary><div id="timeparts"></div><small>12월 21일 · 앱 상단 신호가 화면에 보일 때만 측정합니다. 직전 1초 표본보다 대장주가 0.1% 이상 오른 첫 체결의 거래소 시각은 초 단위입니다. 두 번째 화면 갱신 직전까지의 추정치이며 기기 시계 차이가 포함됩니다. 기록은 이 브라우저에만 저장됩니다.</small><p id="timelist"></p></details>
 <details class="notice" id="push-settings" style="background:#122338;border:1px solid #27516a;padding:10px 13px;border-radius:10px">
 <summary style="color:#56e7cc;font-weight:700">🔔 잠금 화면 알림 · A형 / C형</summary>
@@ -236,7 +262,7 @@ header{top:54px}
 <div id="readq" class="dim"></div>
 <div id="statq" class="stats"></div>
 </div>
-<div class="box"><div class="flex"><h3>전략별 성과</h3><div class="eyebrow">A / B / C</div></div>
+<div class="box"><div class="flex"><h3>기존 수익률 환산 · 수량 제한 없음</h3><div class="eyebrow">A / B / C</div></div>
 <form id="fundform" style="margin-top:12px">
 <label for="fundq" class="dim">전략별 시작금 · 만원 단위</label>
 <div style="display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:8px;margin:5px 0">
@@ -662,7 +688,7 @@ async function loadData() {
   const res = await fetch(`data.json?t=${Date.now()}`);
   if (!res.ok) throw new Error("아직 분석 데이터가 없습니다. GitHub Actions 실행 후 다시 열어주세요.");
   const data = await res.json();
-  lastPayload = data;
+  lastPayload = data;window.dispatchEvent(new Event('abc-coverage'));
   render(data);
 }
 function render(data) {
@@ -926,6 +952,95 @@ function health(){
 }
 const wonQ=n=>Math.round(n).toLocaleString('ko-KR')+'원';
 const profitQ=n=>(n>0?'+':'')+wonQ(n);
+const budgetCache=new Map(),budgetBase='https://raw.githubusercontent.com/thdndpk-svg/k-stock-force-tracker/abc20-results-20261221/abc-budget-';
+let amount=100000,serial=0;
+try{const x=Number(localStorage.getItem('abc-whole-won'));if(Number.isSafeInteger(x)&&x>0&&x<=1e10)amount=x}catch{}
+$('budgetCash').value=amount;
+$('budgetForm').onsubmit=e=>{
+ e.preventDefault();if(!$('budgetCash').checkValidity())return;
+ amount=Number($('budgetCash').value);
+ try{localStorage.setItem('abc-whole-won',String(amount))}catch{}
+ showBudget();
+};
+$('budgetStrategy').onchange=$('budgetHold').onchange=()=>showBudget();
+window.addEventListener('abc-coverage',()=>showBudget());
+function runAccount(parts,k,m,from){
+ let cash=amount,start=amount,holding=null,blocked=0,busy=0,expired=0,wins=0,n=0,logs=[];
+ const ix=[1,3,5,10].indexOf(m);
+ for(const part of parts){
+  const log=part.day>=from;
+  const rows=part.rows.filter(r=>r[2].includes(k)).sort((a,b)=>(a[3]??a[0]+6)-(b[3]??b[0]+6)||a[0]-b[0]||a[1].localeCompare(b[1]));
+  let free=0;
+  for(const [signal,code,mask,ts,unit,exits] of rows){
+   if(!ts||!unit||ts+60*m>=part.end){if(log)expired++;continue}
+   if(holding||signal<free){if(log)busy++;continue}
+   const qty=Math.floor(cash*1000/unit);
+   if(qty<1){if(log)blocked++;continue}
+   const cost=Math.ceil(qty*unit/1000),name=part.symbols[code][0],exit=exits[ix];
+   const order={day:part.day,ts,name,qty,cost};
+   if(!exit){holding=order;cash-=cost;break}
+   free=exit[0];
+   const pnl=Math.floor(qty*exit[1]/1000);
+   cash+=pnl;
+   if(log){logs.push({...order,exit:free,pnl});wins+=Number(pnl>0);n++}
+  }
+  if(!log)start=cash+(holding?.cost||0);
+  if(holding)break;
+ }
+ return {cash,start,pnl:cash+(holding?.cost||0)-start,holding,blocked,busy,expired,wins,n,logs};
+}
+function budgetKeys(){
+ const end=$('qday').value;
+ return Object.keys(book).filter(day=>day<=end).sort().flatMap(day=>['am','pm'].filter(p=>book[day].parts?.[p]).map(p=>day+'-'+p));
+}
+async function budgetLoad(){
+ if(!activeQ())return;
+ const token=++serial;
+ const keys=budgetKeys();
+ showBudget();
+ for(let i=0;i<keys.length;i+=4){
+  if(token!==serial)return;
+  await Promise.all(keys.slice(i,i+4).map(async key=>{
+   const prev=budgetCache.get(key);
+   if(prev?.closed||prev&&Date.now()-prev.at<18000)return;
+   try{
+    const res=await fetch(budgetBase+key+'.json?v='+Math.floor(Date.now()/20000),{cache:'no-store',signal:AbortSignal.timeout(7000)});
+    if(!res.ok)throw Error();
+    const data=await res.json();
+    if(!Array.isArray(data.rows)||!data.symbols||!Number.isInteger(data.end))throw Error();
+    if(token===serial)budgetCache.set(key,{...data,day:key.slice(0,10),at:Date.now()});
+   }catch{if(token===serial&&prev)prev.stale=true}
+  }));
+ }
+ if(token===serial)showBudget();
+}
+function showBudget(){
+ const keys=budgetKeys(),parts=keys.map(x=>budgetCache.get(x)).filter(Boolean);
+ const day=$('qday').value,all=$('qscope').value==='all',m=+$('budgetHold').value,kind=$('budgetStrategy').value;
+ const missing=parts.length!==keys.length||parts.some(x=>x.stale)||keys.some(key=>book[key.slice(0,10)].parts[key.slice(-2)].closed&&!budgetCache.get(key)?.closed)||Object.keys(book).some(d=>d<=day&&(!book[d].parts?.am||d<day&&!book[d].closed))||!!current()&&(!keys.length||current().ordinal>Object.keys(book).filter(k=>k<=day).length);
+ const enabled=!!keys.length&&!missing;
+ const status=missing?'기록 일부 미수신 · 정산 보류':enabled?(all?'누적':'당일')+' · '+m+'분 보유 · 저장 기록 기준':'첫 체결 기록 대기';
+ $('budgetState').textContent='전략별 '+wonQ(amount)+' · '+status;
+ const accts={};
+ $('budgetCards').innerHTML=ks.map((k,i)=>{
+  const a=accts[k]=runAccount(enabled?parts:[],k,m,all?'':day);
+  const h=a.holding;
+  return '<article><div class="flex"><b style="color:'+colors[i]+'">'+k+'형</b><small>순이익 거래 '+a.wins+' / '+a.n+'</small></div><div class="money">'+(enabled?wonQ(a.cash):'—')+' <small>가용 현금</small></div>'+
+   (enabled?'실현 '+profitQ(a.pnl)+' · '+pc(a.start?a.pnl/a.start:NaN):'정산 대기')+'<br><small>'+(h?escQ(h.name)+' '+h.qty+'주 · 매도 확인 대기':a.logs.length?'최근 '+escQ(a.logs.at(-1).name)+' '+a.logs.at(-1).qty+'주':'보유 없음')+'<br>예산 초과 '+a.blocked+' · 중복 '+a.busy+' · 시간 제외 '+a.expired+'</small></article>';
+ }).join('');
+ const a=accts[kind],syms=parts.at(-1)?.symbols||{},watch=new Set(Object.values(pairs).flat());
+ const items=lastPayload?.items||[],listed=new Set();
+ const rows=[...items,...(lastPayload?.searchItems||[]).filter(x=>syms[x.code]||watch.has(x.name))].filter(x=>{
+  if(listed.has(x.code)||!x.name||!(Number(x.close)>0))return false;
+  listed.add(x.code);return true;
+ }).map(x=>({...x,mon:!!syms[x.code]||watch.has(x.name),qty:Math.floor(a.cash*1000/(Number(x.close)*1003))})).filter(x=>x.qty>=1).sort((a,b)=>Number(b.mon)-Number(a.mon)||(Number(b.discoveryScore)||0)-(Number(a.discoveryScore)||0));
+ const preview=!enabled;
+ $('budgetTitle').textContent=kind+'형 · '+(preview?'시작금 기준':'가용 현금 기준')+' 매수 가능 '+rows.length+'종목';
+ $('budgetStamp').textContent='현재 분석 목록 '+(lastPayload?.generatedAt||'대기')+' · 수량은 참고용, 신호 시 재계산';
+ $('budgetList').innerHTML=rows.map(x=>'<div class="line"><span>'+escQ(x.name)+' · '+escQ(x.sector||syms[x.code]?.[1]||'기타')+' <small>'+(x.mon?'ABC 감시':'분석 전용')+(Number.isFinite(x.discoveryScore)?' · '+x.discoveryScore.toFixed(1)+'점':'')+'</small></span><b>'+wonQ(+x.close)+' × '+x.qty.toLocaleString('ko-KR')+'주</b></div>').join('')||'<small>'+(listed.size?'잔액으로 매수 가능한 종목이 없습니다.':'분석 자료 대기')+'</small>';
+ $('budgetTrades').innerHTML=a.logs.slice().reverse().map(x=>'<div class="line"><span>'+x.day+' '+tm(x.ts)+' → '+tm(x.exit)+' · '+escQ(x.name)+' '+x.qty+'주</span><b>비용 포함 '+wonQ(x.cost)+' · '+profitQ(x.pnl)+'</b></div>').join('')||'정산 거래 없음';
+}
+
 let capitalQ=10000000;
 try{
  const v=Number(localStorage.getItem('abc-initial-krw'));
@@ -940,6 +1055,7 @@ $('fundform').onsubmit=ev=>{
  performance();
 };
 function performance(){
+ showBudget();
  const day=$('qday').value,d=current(),t=d?.today,all=$('qscope').value==='all';
  const days=Object.keys(book).sort().filter(k=>k<=day&&(all||k===day)).map(k=>book[k].today);
  const prior=Object.keys(book).sort().filter(k=>k<day).map(k=>book[k].today);
@@ -1029,7 +1145,7 @@ function draw(){
  $('playq').hidden=!!d&&!(q?.points?.length>2);$('playq').textContent=d?(replay?'최신으로':'▷ 기록 재생'):playing?'Ⅱ 일시정지':'▷ 재생';
  $('statq').innerHTML=[['① → ② 상관',replay?null:q?.ab],['② → ① 상관',replay?null:q?.ba],['상대가격 Z',replay?null:q?.z]].map(([s,v])=>'<div><small>'+s+'</small><b>'+(v??'—')+'</b></div>').join('');
 }
-function renderQ(){updateQ();health();performance();draw();tiles()}
+function renderQ(){updateQ();health();performance();draw();tiles();budgetLoad()}
 async function refreshQ(){
  if(busy||document.hidden||(!activeQ()&&!watching()))return;
  busy=true;$('reloadq').disabled=true;
@@ -1059,7 +1175,7 @@ $('sectorq').onchange=e=>{replay=0;sector=e.target.value;hover=null;draw();tiles
 controls('ranges',[3,5,15],range,v=>{range=v;draw();tiles()});
 controls('mins',[1,3,5,10],minute,v=>{minute=v;performance()});
 $('playq').onclick=()=>{liveMode=false;if(current())replay=replay?0:2;else playing=!playing;updateQ();draw();tiles()};
-$('reloadq').onclick=refreshQ;$('qday').onchange=()=>{replay=0;renderQ()};$('qscope').onchange=performance;
+$('reloadq').onclick=refreshQ;$('qday').onchange=()=>{replay=0;renderQ()};$('qscope').onchange=()=>{performance();showBudget()};
 $('plotq').onpointermove=e=>{hover=e.offsetX;draw()};$('plotq').onpointerleave=()=>{hover=null;draw()};
 window.addEventListener('resize',draw);window.addEventListener('hashchange',route);
 document.addEventListener('visibilitychange',()=>{updateQ();refreshQ()});

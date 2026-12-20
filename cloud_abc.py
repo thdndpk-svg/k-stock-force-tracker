@@ -6,6 +6,7 @@ from math import log
 import asyncio
 import abc_overseas as overseas
 import us_watch
+import abc_budget
 from abc_perps import Perps
 import json
 import os
@@ -52,7 +53,7 @@ def window(day, part):
     return midnight+60*a,midnight+60*b
 
 
-def ticks(raw, day, with_change=False):
+def ticks(raw, day, with_change=False,extra=()):
     fields = raw.split("|",3)
     if len(fields)!=4 or fields[:2]!=["0",TR] or not fields[2].isdigit():
         return
@@ -64,7 +65,7 @@ def ticks(raw, day, with_change=False):
     width=len(rows)//n
     for i in range(0,len(rows),width):
         r=rows[i:i+width]
-        if r[0] not in NAMES or r[33]!=day.replace("-","") or r[35]=="Y":
+        if (r[0] not in NAMES and r[0] not in extra) or r[33]!=day.replace("-","") or r[35]=="Y":
             continue
         try:
             when=int(datetime.strptime(day+r[1],"%Y-%m-%d%H%M%S").replace(tzinfo=KST).timestamp())
@@ -113,6 +114,7 @@ class Engine:
         self.begin,self.end=begin,end
         self.latest={}
         self.us=overseas.Context()
+        self.budget=abc_budget.Tape(end,NAMES,PAIRS,MINS)
         self.equities=us_watch.Tape()
         self.perps=Perps()
         self.series={s:deque(maxlen=121) for s,*_ in PAIRS}
@@ -136,6 +138,8 @@ class Engine:
 
     def reset(self):
         self.latest.clear()
+        self.budget.last_extra.clear()
+        for h in self.budget.hist.values():h.clear()
         self.us.clear()
         self.equities.reset()
         self.baseline.clear()
@@ -146,8 +150,15 @@ class Engine:
 
     def trade(self,code,when,price,vol,receipt,flat=False):
         if not self.begin<=when<self.end or not 0<=receipt-when<=3: return
+        if code in self.budget.extra:
+            prev=self.budget.last_extra.get(code)
+            if prev and (vol<=prev[2] or when<prev[0]):return
+            self.budget.last_extra[code]=(when,price,vol)
+            self.budget.trade(code,when,price)
+            return
         old=self.latest.get(code)
         if old and (vol<=old[2] or when<old[0]): return
+        self.budget.trade(code,when,price)
         self.us.flat[code]=flat
         self.receipts[code]=int(receipt*1000)
         base=self.baseline.get(code)
@@ -203,7 +214,9 @@ class Engine:
         self.seconds+=int(live)
         self.ready+=int(eligible)
         events=[(now,s,a,b,k) for (s,a,b),k in alerts.items()]
+        self.budget.sample(now,self.latest,classify)
         for _,s,a,b,k in events:
+            self.budget.signal(now,b,k)
             reason=self.us.match(b,self.series[s],list(NAMES).index(b)%2,now) if "A" in k or "C" in k else ""
             if reason.endswith("선물↑"):
                 self.count["X"]+=1
@@ -390,6 +403,11 @@ async def feed(e,day,probe=False,futures_only=False):
             await asyncio.sleep(.08)
         if not futures_only and not probe:
             await us_watch.subscribe(ws,token,e.equities.keys)
+        if not futures_only and not probe:
+            for code in e.budget.extra:
+                msg["body"]["input"]={"tr_id":TR,"tr_key":code}
+                await ws.send(json.dumps(msg))
+                await asyncio.sleep(.08)
         pending=set()
         kr_ack=futures_only
         if futures_only or (not separate() and not e.us.disabled):
@@ -430,6 +448,8 @@ async def feed(e,day,probe=False,futures_only=False):
                         print("Futures",code,"acknowledged" if ok else "rejected",
                               "virtual" if port==31000 else "real",category if not ok else "",
                               error if error.isalnum() and len(error)<=12 else "",flush=True)
+                elif data["header"]["tr_id"]==TR and data["header"].get("tr_key") in e.budget.extra:
+                    if data.get("body",{}).get("rt_cd")!="0":print("Extra candidate unavailable",flush=True)
                 elif data.get("body",{}).get("rt_cd")!="0":
                     raise ValueError("subscription")
                 elif probe and data["header"]["tr_id"]==TR:
@@ -442,7 +462,7 @@ async def feed(e,day,probe=False,futures_only=False):
                 elif raw.startswith("0|"+overseas.FTR+"|"):
                     e.us.feed(raw,time.time())
                 elif not futures_only:
-                    for code,when,price,vol,flat in ticks(raw,day,True):
+                    for code,when,price,vol,flat in ticks(raw,day,True,e.budget.extra):
                         e.trade(code,when,price,vol,time.time(),flat)
 
 
@@ -513,6 +533,7 @@ async def session(day,part):
     if time.time()>=end: return
     await asyncio.sleep(max(0,start-15-time.time()))
     e=Engine(start,end)
+    e.budget.expand(await asyncio.to_thread(abc_budget.discover,NAMES,SECTORS))
     public=asyncio.create_task(e.perps.run(end))
     context=asyncio.create_task(overseas.refresh(e.us,day,end))
     market=asyncio.create_task(futures_reader(e,day)) if separate() else None
@@ -533,9 +554,22 @@ async def session(day,part):
         if relay: data["relay"]=relay.config
         return data
 
+    last_budget=None
+    async def save_budget(closed):
+        nonlocal last_budget
+        payload=e.budget.result()
+        if payload==last_budget and not closed:return
+        try:
+            await asyncio.to_thread(abc_budget.publish,day,part,payload,closed,request,REPO,BRANCH)
+            last_budget=payload
+        except Exception as err:
+            print("Budget save unavailable",type(err).__name__,flush=True)
+            if closed:raise
+
     async def save(data):
         try: await asyncio.to_thread(publish,day,part,data,False)
         except Exception as err: print("Snapshot unavailable",type(err).__name__)
+        await save_budget(False)
 
     watcher=asyncio.create_task(monitor_mobile(e,day)) if day=="2026-12-21" and relay else None
     next_save=start if relay else start+45
@@ -566,6 +600,13 @@ async def session(day,part):
         except Exception:
             if attempt==2: raise
             await asyncio.sleep(5)
+    for attempt in range(3):
+        try:
+            await save_budget(True)
+            break
+        except Exception:
+            if attempt==2:raise
+            await asyncio.sleep(4)
     print("Coverage",result["seconds"],"eligible",result["ready"],"ticks",result["received"])
     if not e.ready: raise RuntimeError("no eligible samples")
 
