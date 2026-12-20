@@ -91,7 +91,8 @@ def saved_report(path, now=None):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lag_alerts'").fetchone():
             return dict(stats={},history=[])
         settle(db,now)
-        return report(db,now)
+        from strategy_compare import summary
+        return {**report(db,now), "comparison": summary(db,now)}
 
 
 def pending_followers(path, now):
@@ -102,6 +103,11 @@ def pending_followers(path, now):
     with closing(sqlite3.connect(path,timeout=1)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lag_outcomes'").fetchone():
             return []
-        return [r[0] for r in db.execute("""SELECT follower FROM lag_outcomes
-            WHERE day=? AND price IS NULL AND target>=? GROUP BY follower ORDER BY min(target) LIMIT 18""",
-            (day,now-TOLERANCE))]
+        extra = ""
+        args = [day,now-TOLERANCE]
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='abc_trials'").fetchone():
+            extra = """ UNION ALL SELECT follower,deadline FROM abc_trials
+                         WHERE day=? AND state IN ('wait','open') AND deadline>=?"""
+            args.extend([day,now])
+        return [r[0] for r in db.execute("""SELECT follower FROM (SELECT follower,target FROM lag_outcomes
+            WHERE day=? AND price IS NULL AND target>=?""" + extra + ") GROUP BY follower ORDER BY min(target) LIMIT 18",args)]

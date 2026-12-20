@@ -11,6 +11,7 @@ from statistics import correlation, StatisticsError
 from kis_supply import _scaled_trade_value
 from lead_lag import COST, KST, WINDOW
 from lag_outcomes import settle, report
+from strategy_compare import update as compare_strategies
 from theme_engine import classify_stock, is_etf_like, THEME_RULES
 
 SECTORS = tuple(rule.sector for rule in THEME_RULES)
@@ -204,7 +205,8 @@ def scan(path, groups, quotes, stamp):
         results.sort(key=lambda r: -r["candidates"][0]["rho"] if r["candidates"] else 0)
         alerts, recent = record_alerts(db, day, stamp, frame, results)
         settle(db, stamp)
+        comparison = compare_strategies(db, day, stamp, frame, groups, frames, alerts)
         size = len({k for g in groups.values() for k in g}.union(quotes))
         label = now.strftime("%m/%d %H:%M:%S KST")
         return {"message": f"{label} · 시세 수신 {len(frame)}/{size}종목 · 당일 업종별 모의 결과", "rows": results,
-                "alerts": alerts, "recentAlerts": recent, "outcomes": report(db, stamp)}
+                "alerts": alerts, "recentAlerts": recent, "outcomes": {**report(db, stamp), "comparison": comparison}}

@@ -745,6 +745,20 @@ tr.stock-row:hover { background: #f8fafc; }
     <div id="scanCards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px"></div>
   </details>
   <details style="background:white;padding:14px;margin-bottom:12px;border-radius:10px">
+    <summary style="cursor:pointer"><b>A · B · C 전략 비교</b>　<span class="note" id="abcStatus">실시간 자동 탐색과 함께 모의검증</span></summary>
+    <p>가상 진입 후
+      <select id="abcPeriod" aria-label="보유 시간"><option value="1">1분</option><option value="3">3분</option><option value="5">5분</option><option value="10">10분</option></select>
+      <button id="abcRefresh" type="button">기록 새로고침</button></p>
+    <div id="abcCards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px"></div>
+    <p class="note">같은 업종의 종목 쌍별 신호를 독립적으로 집계합니다. 신호 직후 다음 시세(25~35초)로 가상 진입하고 보유 시간 종료 시점 ±15초 안의 시세로 정산합니다. 매도 가격이 진입가보다 높으면 적중, 왕복 비용 0.30% 차감 후 이익이면 순수익 건입니다. 대기·누락은 비율에서 제외합니다.</p>
+    <details><summary style="cursor:pointer">전략 조건과 수익률 계산 방식</summary>
+      <p>A형은 기존 대장주 상승·후발주 보합 또는 하락 알림을 사용합니다.</p>
+      <p>B형은 같은 업종 두 종목의 가격 비율에 로그를 적용합니다. 직전 62회 관측치 기준 Z점수가 −2 이하이고 추정 회귀 반감기가 10분 이내이면 상대적으로 낮은 종목을 관찰합니다. 같은 쌍은 조건이 풀린 뒤 최소 5분 간격으로 기록합니다.</p>
+      <p>C형은 A형 알림 시점에 동일 종목 쌍이 B형의 가격 이탈과 반감기 조건을 만족한 경우입니다. B형 알림이 먼저 발생했어도 포함합니다.</p>
+      <p>평균 순수익률은 정산한 신호별 비용 차감 후 단순 평균입니다. 별도 누적 모의 수익률은 전략·보유시간별로 정산 가능한 거래를 시간순으로 한 번에 한 건씩 전액 재투자한 가정입니다. 동시 진입은 종목코드 순으로 한 건을 선택합니다. 최대 낙폭은 청산 시점의 잔고 기준입니다.</p>
+    </details>
+  </details>
+  <details style="background:white;padding:14px;margin-bottom:12px;border-radius:10px">
     <summary style="cursor:pointer"><b>후발주 자동 정산 · 업종별 누적 적중률</b>　<span id="outcomeLabel" class="note"></span></summary>
     <p class="note">알림 한 건마다 후발주의 포착가와 이후 가격을 비교합니다. 적중률은 상승 건수 ÷ 정산 건수입니다. 보합·하락은 미적중이며 대기·누락은 제외합니다. 등락률에는 거래 비용이 포함되지 않습니다.</p>
     <p class="note">시세 수신 시각 기준 ±15초 · 한국 시간 · 실시간 갱신과 자동 탐색을 유지하세요. 종목 변경, 갱신 중단, 장 종료로 시세가 없으면 누락됩니다.</p>
@@ -1477,8 +1491,36 @@ function renderAlerts(report) {
   notifyLag(title, events.map(describeLag).join(" / "), "lag-" + events[0].stamp);
 }
 let outcomeVersion = 0;
+let abcStats = {};
+function renderComparison() {
+  const period = document.querySelector("#abcPeriod").value;
+  const names = {A:"선행·후행", B:"상대가격 평균회귀", C:"선행·후행 + 평균회귀"};
+  const pct = n => n == null ? "—" : (n > 0 ? "+" : "") + (n*100).toFixed(2) + "%";
+  const rate = (count,n) => n ? (count*100/n).toFixed(1)+"% ("+count+"/"+n+")" : "—";
+  document.querySelector("#abcCards").innerHTML = Object.entries(names).map(([k,name]) => {
+    const r = abcStats[k]?.[period];
+    const title = `<b>${k}형 · ${name}</b>`;
+    if (!r) return `<article class="sector-card">${title}신호 대기</article>`;
+    return `<article class="sector-card" style="line-height:1.85">${title}
+      <div class="note">신호 ${r.total} · 정산 ${r.done} · 대기 ${r.pending} · 누락 ${r.missing}</div>
+      <div>적중률　${rate(r.hits,r.done)}</div>
+      <div>순수익 비율　${rate(r.wins,r.done)}</div>
+      <strong>평균 순수익률　${pct(r.mean)}</strong>
+      <div>최저 순수익률　${pct(r.worst)}</div>
+      <div style="border-top:1px solid #d5dfe8;margin-top:6px">단일 보유 모의계좌 · ${r.trades}건</div>
+      <div>누적 ${pct(r.cumulative)}　최대 낙폭 ${pct(r.drawdown)}</div>
+    </article>`;
+  }).join("");
+}
+document.querySelector("#abcPeriod").onchange = renderComparison;
+document.querySelector("#abcRefresh").onclick = reloadOutcomes;
+
 function showOutcomes(data) {
   outcomeVersion++;
+  abcStats = data.comparison || {};
+  document.querySelector("#abcStatus").textContent = abcStats.error ? "전략 계산 오류 · 기존 알림은 유지" :
+    data.updated ? data.updated + " KST 기준" : "실시간 자동 탐색과 함께 모의검증";
+  renderComparison();
   const horizons = [1,3,5,10];
   const pct = n => n == null ? "—" : (n > 0 ? "+" : "") + (100*n).toFixed(2) + "%";
   const won = n => Number(n).toLocaleString("ko-KR") + "원";
@@ -1509,7 +1551,10 @@ async function reloadOutcomes() {
     const data = await response.json();
     if (version === outcomeVersion) showOutcomes(data);
   } catch (_) {
-    if (version === outcomeVersion) document.querySelector("#outcomeLabel").textContent = "정산 기록 갱신 실패";
+    if (version === outcomeVersion) {
+      document.querySelector("#outcomeLabel").textContent = "정산 기록 갱신 실패";
+      document.querySelector("#abcStatus").textContent = "전략 기록 갱신 실패";
+    }
   }
 }
 document.querySelector("#reloadOutcomes").onclick = reloadOutcomes;
