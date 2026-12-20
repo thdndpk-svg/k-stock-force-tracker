@@ -49,16 +49,12 @@ jobs:
           test -n "$KIS_APP_SECRET"
 
       - name: Stop on access rejection
-        if: github.job == 'recover' && needs.build.outputs.access_blocked == 'yes'
+        if: github.job != 'build' && (needs.build.outputs.access_blocked == 'yes' || needs.recover.outputs.access_blocked == 'yes')
         run: exit 1
 
       - name: Allow gateway cooldown before an independent retry
-        if: github.job == 'recover'
+        if: github.job != 'build'
         run: sleep 65
-
-      - name: One-time recovery drill before contacting KIS
-        if: github.job == 'build' && github.event.before == 'e550ade302b0503ff22591947ca57a874aa894dc'
-        run: exit 1
 
       - name: Fetch KIS supply and volume candidates
         id: supply
@@ -93,8 +89,21 @@ jobs:
           echo "verified=yes" >> "$GITHUB_OUTPUT"
 
   recover:
+    continue-on-error: true
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+      access_blocked: ${{ steps.supply.outputs.access_blocked }}
     needs: build
     if: ${{ !cancelled() && (needs.build.outputs.verified != 'yes' || needs.build.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: *pages_env
+    env: *mobile_env
+    steps: *refresh_steps
+
+  final_recovery:
+    needs: [build, recover]
+    if: ${{ !cancelled() && needs.build.outputs.verified != 'yes' && needs.recover.outputs.verified != 'yes' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: *pages_env

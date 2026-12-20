@@ -79,3 +79,12 @@ class RecoveryGate(unittest.TestCase):
             self.assertEqual(fetch.call_count,3)
             fetch.side_effect=[response(b'old') for _ in range(8)]
             with self.assertRaises(SystemExit):vm.main()
+
+    @patch.dict('os.environ',KIS_REQUIRE_MOBILE_DATA='1')
+    @patch('stock_force_tracker.time.sleep')
+    def test_runner_handoff(self,sleep):
+        from kis_client import KisTransientError
+        call=MagicMock(side_effect=KisTransientError('token','TimeoutError'))
+        with self.assertRaises(KisTransientError):with_retry(call,5)
+        sleep.assert_not_called()
+        call.assert_called_once()

@@ -258,6 +258,11 @@ def with_retry(call, retries: int = 3):
             transient = isinstance(error, KisTransientError)
             if attempt >= retries or not (transient or "EGW00201" in text):
                 raise
+            if (os.getenv("KIS_REQUIRE_MOBILE_DATA") == "1" and transient
+                    and error.stage == "token" and "TimeoutError" in text):
+                # Switch hosted runners instead of repeating a blocked network route.
+                print("KIS token timed out; handing off to workflow recovery", flush=True)
+                raise
             if transient and error.stage == "token":
                 wait = 65
             elif "EGW00201" in text:
