@@ -1,0 +1,18 @@
+name: ABC public perpetual feed check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['abc_perps.py', '.github/workflows/abc-perps.yml']
+permissions:
+  contents: read
+jobs:
+  live-books:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install --only-binary=:all: websockets==16.0
+      - run: python3 -u abc_perps.py
