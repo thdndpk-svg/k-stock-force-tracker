@@ -53,3 +53,29 @@ class TestRecovery(unittest.TestCase):
             validate({'marketCsv':'sample_market.csv','items':[{'code':'000001','close':1}]})
         with self.assertRaises(ValueError):
             validate({'marketCsv':'kis_market.csv','generatedAt':'now','items':[]})
+
+class RecoveryGate(unittest.TestCase):
+    def test_job_stops_before_second_login(self):
+        import os, tempfile
+        import stock_force_tracker as cli
+        from kis_client import KisAccessError, KisTransientError
+        with tempfile.TemporaryDirectory() as folder:
+            output=cli.Path(folder)/"job"
+            with patch.dict(os.environ,KIS_REQUIRE_MOBILE_DATA="1",GITHUB_OUTPUT=str(output)),patch.object(cli,'build_parser') as parser:
+                run=parser.return_value.parse_args.return_value.func
+                run.side_effect=KisTransientError("token","timeout")
+                with self.assertRaises(KisTransientError):cli.main()
+                self.assertFalse(output.exists())
+                run.side_effect=KisAccessError('denied')
+                with self.assertRaises(KisAccessError):cli.main()
+                self.assertEqual(output.read_text().strip(),'access_blocked=yes')
+
+    def test_published_retry(self):
+        import verify_mobile_refresh as vm
+        data=b'{"marketCsv":"kis_market.csv","items":[{"code":"000001","close":10}],"generatedAt":"now"}'
+        with patch.object(vm.Path,'read_bytes',return_value=data),patch.object(vm.sys,'argv',['verify','--published']),patch.object(vm.time,'sleep'),patch.object(vm.urllib.request,'urlopen') as fetch:
+            fetch.side_effect=[response(b'old'),URLError(TimeoutError()),response(data)]
+            vm.main()
+            self.assertEqual(fetch.call_count,3)
+            fetch.side_effect=[response(b'old') for _ in range(8)]
+            with self.assertRaises(SystemExit):vm.main()

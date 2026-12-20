@@ -20,6 +20,10 @@ class KisApiError(RuntimeError):
     pass
 
 
+class KisAccessError(KisApiError):
+    """Do not repeat failed authentication or certificate validation."""
+
+
 class KisTransientError(KisApiError):
     """Only retry transport failures and explicitly retryable gateway responses."""
 
@@ -66,7 +70,7 @@ class KisClient:
         token = self._post_json(url, payload, headers={"content-type": "application/json; charset=utf-8"})
         access_token = str(token.get("access_token") or "")
         if not access_token:
-            raise KisApiError("KIS token response missing access_token")
+            raise KisAccessError("KIS token response missing access_token")
         self.access_token = access_token
         self._save_token(access_token, int(token.get("expires_in") or 86400))
         return access_token
@@ -110,12 +114,14 @@ class KisClient:
                     raise KisTransientError(stage, code) from None
             if error.code in (408, 429, 500, 502, 503, 504):
                 raise KisTransientError(stage, f"HTTP {error.code}") from None
+            if error.code in (401, 403) or stage == "token":
+                raise KisAccessError(f"KIS {stage} HTTP {error.code}") from None
             raise KisApiError(f"KIS {stage} HTTP {error.code}") from None
         except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead,
                 json.JSONDecodeError, UnicodeDecodeError) as error:
             cause = getattr(error, "reason", error)
             if isinstance(cause, ssl.SSLCertVerificationError):
-                raise KisApiError("KIS certificate verification failed") from None
+                raise KisAccessError("KIS certificate verification failed") from None
             raise KisTransientError(stage, type(cause).__name__) from None
         if not isinstance(data, dict):
             raise KisTransientError(stage, "invalid response")

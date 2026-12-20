@@ -16,7 +16,7 @@ from config import DATA_DIR, REPORT_DIR, get_kis_config
 from csv_utils import parse_date, write_csv
 from data_loader import discover_investor_csvs, discover_market_csv, load_history_dir, load_market_snapshots, merge_krx_investor_csvs
 from global_signals import load_global_signals
-from kis_client import KisTransientError, KisApiError, KisClient, save_json
+from kis_client import KisAccessError, KisTransientError, KisApiError, KisClient, save_json
 from kis_supply import aggregate_supply_rows, load_market_csv_rows, market_rows_from_supply_rows, market_rows_from_volume_rank, merge_market_rows, save_market_csv, save_supply_csv
 from krx_downloader import fetch_krx_bundle
 from price_normalizer import normalize_history_to_snapshots
@@ -373,7 +373,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    return args.func(args)
+    try:
+        return args.func(args)
+    except KisAccessError:
+        if os.getenv("KIS_REQUIRE_MOBILE_DATA") == "1" and os.getenv("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                print("access_blocked=yes", file=output)
+        raise
 
 
 if __name__ == "__main__":
