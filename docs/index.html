@@ -936,7 +936,7 @@ async function refreshQ(){
 function route(){
  const on=location.hash==='#abc20';
  document.body.classList.toggle('desk',on);
- $('classic').setAttribute('aria-pressed',!on);$('quant').setAttribute('aria-pressed',on);
+ $('classic').setAttribute('aria-pressed',!on&&location.hash!=='#us');$('quant').setAttribute('aria-pressed',on);
  window.scrollTo(0,0);updateQ();if(on){renderQ();refreshQ()}
 }
 $('classic').onclick=()=>location.hash='stocks-home';$('quant').onclick=()=>location.hash='abc20';
