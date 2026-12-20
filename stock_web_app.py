@@ -25,6 +25,7 @@ from price_normalizer import normalize_history_to_snapshots, price_unit_factor
 from professional_analysis import build_professional_view
 from scoring import ForceTracker
 from lead_lag import PAIR, observe
+from lag_outcomes import saved_report, pending_followers
 from sector_lag import SECTORS, scan, watchlist
 from theme_engine import classify_stock
 
@@ -742,6 +743,15 @@ tr.stock-row:hover { background: #f8fafc; }
     </div>
     <p class="note" id="scanStatus" aria-live="polite">기록 꺼짐</p>
     <div id="scanCards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px"></div>
+  </details>
+  <details style="background:white;padding:14px;margin-bottom:12px;border-radius:10px">
+    <summary style="cursor:pointer"><b>후발주 자동 정산 · 업종별 누적 적중률</b>　<span id="outcomeLabel" class="note"></span></summary>
+    <p class="note">알림 한 건마다 후발주의 포착가와 이후 가격을 비교합니다. 적중률은 상승 건수 ÷ 정산 건수입니다. 보합·하락은 미적중이며 대기·누락은 제외합니다. 등락률에는 거래 비용이 포함되지 않습니다.</p>
+    <p class="note">시세 수신 시각 기준 ±15초 · 한국 시간 · 실시간 갱신과 자동 탐색을 유지하세요. 종목 변경, 갱신 중단, 장 종료로 시세가 없으면 누락됩니다.</p>
+    <button id="reloadOutcomes" type="button">정산 기록 새로고침</button>
+    <div id="outcomeStats" style="margin-top:12px"></div>
+    <h3>최근 알림별 등락률 · 최대 50건</h3>
+    <div id="outcomeList" style="max-height:420px;overflow:auto"></div>
   </details>
   <div class="toolbar">
     <div>
@@ -1466,6 +1476,43 @@ function renderAlerts(report) {
   const title = "후발주 관찰 · " + events.length + "건";
   notifyLag(title, events.map(describeLag).join(" / "), "lag-" + events[0].stamp);
 }
+let outcomeVersion = 0;
+function showOutcomes(data) {
+  outcomeVersion++;
+  const horizons = [1,3,5,10];
+  const pct = n => n == null ? "—" : (n > 0 ? "+" : "") + (100*n).toFixed(2) + "%";
+  const won = n => Number(n).toLocaleString("ko-KR") + "원";
+  const cell = (main,sub) => `<div style="min-width:122px;padding:9px;border-bottom:1px solid #e2e8f0">
+    <b>${esc(main)}</b><div class="note">${esc(sub)}</div></div>`;
+  const grid = (title,rows) => `<div style="overflow-x:auto"><div style="display:grid;min-width:790px;grid-template-columns:1.45fr repeat(4,1fr);line-height:1.55">
+    ${cell(title,"")}${horizons.map(m => cell(m+"분 뒤","")).join("")}${rows.join("")}</div></div>`;
+  document.querySelector("#outcomeLabel").textContent = data.updated ? data.updated + " KST 기준" : "기록 대기";
+  const sectors = Object.entries(data.stats).map(([name,stats]) =>
+    cell(name, "알림 "+stats[1].total+"건") + horizons.map(m => {
+      const r = stats[m];
+      const hit = r.done ? (100*r.hit).toFixed(1)+"% ("+r.wins+"/"+r.done+")" : "정산 전";
+      return cell(hit, "평균 "+pct(r.mean)+" · 대기 "+r.pending+" · 누락 "+r.missing);
+    }).join(""));
+  document.querySelector("#outcomeStats").innerHTML = sectors.length ? grid("업종 · 전체 기간", sectors) : "아직 포착된 후발주가 없습니다.";
+  const rows = data.history.map(a => cell(a.leader+" → "+a.follower, a.day+" "+a.time+" · "+a.sector+" · "+a.code+" · 포착가 "+won(a.price)) +
+    horizons.map(m => {
+      const r = a.values[m];
+      return r.change == null ? cell(r.missing ? "누락" : "대기","") : cell(pct(r.change),won(r.price)+" · "+r.time);
+    }).join(""));
+  document.querySelector("#outcomeList").innerHTML = rows.length ? grid("대장주 → 후발주",rows) : "기록 대기";
+}
+async function reloadOutcomes() {
+  const version = ++outcomeVersion;
+  try {
+    const response = await fetch("/api/lag-outcomes", {cache:"no-store"});
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (version === outcomeVersion) showOutcomes(data);
+  } catch (_) {
+    if (version === outcomeVersion) document.querySelector("#outcomeLabel").textContent = "정산 기록 갱신 실패";
+  }
+}
+document.querySelector("#reloadOutcomes").onclick = reloadOutcomes;
 function resetScan() {
   clearBanner();
   scanPinned = "";
@@ -1476,6 +1523,7 @@ function resetScan() {
 scanOn.onchange = scanFocus.onchange = document.querySelector("#scanReset").onclick = resetScan;
 function showScan(report) {
   renderAlerts(report);
+  if (report.outcomes) showOutcomes(report.outcomes);
   if (report.pinned) scanPinned = report.pinned.join(",");
   document.querySelector("#scanStatus").textContent = report.message;
   document.querySelector("#scanCards").innerHTML = (report.rows || []).map(r => {
@@ -1699,6 +1747,7 @@ document.querySelector("#stockSearchClear").addEventListener("click", () => {
 loadKisStatus().catch(err => {
   document.querySelector("#kisStatus").textContent = err.message;
 });
+reloadOutcomes();
 load();
 </script>
 </body>
@@ -1732,6 +1781,13 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": "지원하지 않는 요청입니다."}, status=404)
 
     def do_GET(self) -> None:
+        if self.path == "/api/lag-outcomes":
+            try:
+                payload = saved_report(DATA_DIR / "sector_lag.sqlite3")
+            except Exception as error:
+                payload = {"ok": False, "error": type(error).__name__}
+            self._send_json(payload)
+            return
         if self.path.startswith("/api/kis-status"):
             try:
                 payload = kis_status_payload()
@@ -1897,6 +1953,7 @@ class Handler(BaseHTTPRequestHandler):
 
                 mode = query.get("scan", [""])[0]
                 selected = []
+                monitored = []
                 groups = {}
                 message = "같은 업종의 종목이 부족합니다. KIS 수급 또는 KRX 자료를 갱신해 주세요."
                 if mode in ("auto", *SECTORS):
@@ -1907,7 +1964,9 @@ class Handler(BaseHTTPRequestHandler):
                         groups = watchlist(base + existing_rows + volume_rows, "" if mode == "auto" else mode,
                                            pinned[:18], PAIR if track else ())
                         selected = [k for members in groups.values() for k in members]
-                        codes = list(dict.fromkeys([*(PAIR if track else ()), *selected, *codes]))[:18]
+                        pending = pending_followers(DATA_DIR / "sector_lag.sqlite3", time.time())
+                        monitored = list(dict.fromkeys(selected + pending))
+                        codes = list(dict.fromkeys([*(PAIR if track else ()), *monitored, *codes]))[:18]
                     except Exception as exc:
                         message = f"관찰 목록 구성 실패 ({type(exc).__name__})"
                 price_rows = []
@@ -1916,11 +1975,11 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         price_payload = with_kis_retry(lambda code=code: client.inquire_price(code))
                     except KisApiError as error:
-                        if code not in selected or "EGW00201" in str(error):
+                        if code not in monitored or "EGW00201" in str(error):
                             raise
                         time.sleep(0.25)
                         continue
-                    if (track and code in PAIR) or code in selected:
+                    if (track and code in PAIR) or code in monitored:
                         raw = price_payload.get("output") or {}
                         try:
                             quotes[code] = (time.time(), float(raw["stck_prpr"]), float(raw["acml_vol"]))
@@ -1948,8 +2007,8 @@ class Handler(BaseHTTPRequestHandler):
                 }
                 if mode:
                     try:
-                        sample = {k: quotes[k] for k in selected if k in quotes}
-                        report = scan(DATA_DIR / "sector_lag.sqlite3", groups, sample, time.time()) if groups else {"message": message}
+                        sample = {k: quotes[k] for k in monitored if k in quotes}
+                        report = scan(DATA_DIR / "sector_lag.sqlite3", groups, sample, time.time()) if monitored else {"message": message}
                         payload["sectorLag"] = {**report, "pinned": selected}
                     except Exception as exc:
                         payload["sectorLag"] = {"message": f"업종 모의검증 실패 ({type(exc).__name__})"}
