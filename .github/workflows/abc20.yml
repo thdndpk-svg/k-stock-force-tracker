@@ -1,0 +1,85 @@
+name: ABC20 KRX paper
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/abc20.yml', 'cloud_abc.py']
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: KIS connection check or today's trading session
+        type: choice
+        options: [probe, session]
+        default: probe
+  schedule:
+    - cron: '33 23 20-23,27-29 12 *'
+    - cron: '33 23 3-7,10-14,17-19 1 *'
+    - cron: '13 0 21-24,28-30 12 *'
+    - cron: '13 0 4-8,11-15,18-20 1 *'
+permissions:
+  contents: read
+concurrency:
+  group: abc20-krx
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    outputs:
+      day: ${{ steps.date.outputs.day }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_cloud_abc.py
+      - id: date
+        run: python3 cloud_abc.py plan
+      - if: github.event_name == 'push' || inputs.mode == 'probe'
+        run: "python3 -m pip install --only-binary=:all: websockets==16.0"
+      - if: github.event_name == 'push' || inputs.mode == 'probe'
+        name: Check KIS subscription only
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_VIRTUAL: ${{ secrets.KIS_VIRTUAL || 'true' }}
+        run: python3 cloud_abc.py probe
+  am:
+    needs: plan
+    if: needs.plan.outputs.day != '' && (github.event_name == 'schedule' || inputs.mode == 'session')
+    runs-on: ubuntu-latest
+    timeout-minutes: 215
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: "python3 -m pip install --only-binary=:all: websockets==16.0"
+      - name: KRX morning
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_VIRTUAL: ${{ secrets.KIS_VIRTUAL || 'true' }}
+          GH_TOKEN: ${{ github.token }}
+          DAY: ${{ needs.plan.outputs.day }}
+        run: python3 -u cloud_abc.py am "$DAY"
+  pm:
+    needs: [plan, am]
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.day != '' && (github.event_name == 'schedule' || inputs.mode == 'session')
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: "python3 -m pip install --only-binary=:all: websockets==16.0"
+      - name: KRX afternoon
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_VIRTUAL: ${{ secrets.KIS_VIRTUAL || 'true' }}
+          GH_TOKEN: ${{ github.token }}
+          DAY: ${{ needs.plan.outputs.day }}
+        run: python3 -u cloud_abc.py pm "$DAY"

@@ -1,0 +1,365 @@
+"""ABC20 forward paper comparison. Only subscribes to KRX trades."""
+from datetime import datetime, timezone, timedelta
+from collections import deque, defaultdict, Counter
+from statistics import correlation, StatisticsError, fmean, pstdev
+from math import log
+import asyncio
+import json
+import os
+import time
+import sys
+import http.client
+import base64
+KST = timezone(timedelta(hours=9))
+DAYS = """2026-12-21 2026-12-22 2026-12-23 2026-12-24 2026-12-28 2026-12-29 2026-12-30
+2027-01-04 2027-01-05 2027-01-06 2027-01-07 2027-01-08 2027-01-11 2027-01-12
+2027-01-13 2027-01-14 2027-01-15 2027-01-18 2027-01-19 2027-01-20""".split()
+DEFAULT = """005930 삼성전자
+000660 SK하이닉스
+373220 LG에너지솔루션
+006400 삼성SDI
+207940 삼성바이오로직스
+068270 셀트리온
+012450 한화에어로스페이스
+064350 현대로템
+329180 HD현대중공업
+042660 한화오션
+034020 두산에너빌리티
+267260 HD현대일렉트릭
+454910 두산로보틱스
+277810 레인보우로보틱스
+005380 현대차
+000270 기아
+105560 KB금융
+055550 신한지주"""
+
+
+NAMES = dict(line.split() for line in DEFAULT.splitlines())
+SECTORS = "반도체 2차전지 바이오 방산 조선 전력 로봇 자동차 금융".split()
+PAIRS = list(zip(SECTORS,list(NAMES)[::2],list(NAMES)[1::2]))
+TR = "H0STCNT0"
+MINS = (1,3,5,10)
+COST = .003
+
+
+def window(day, part):
+    midnight = int(datetime.fromisoformat(day).replace(tzinfo=KST).timestamp())
+    start = 600 if day=="2027-01-04" else 540
+    a,b = (start,675) if part=="am" else (675,920)
+    return midnight+60*a,midnight+60*b
+
+
+def ticks(raw, day):
+    fields = raw.split("|",3)
+    if len(fields)!=4 or fields[:2]!=["0",TR] or not fields[2].isdigit():
+        return
+    n=int(fields[2])
+    rows=fields[3].split("^")
+    if rows[-1]=="": rows.pop()
+    if not n or len(rows)%n or len(rows)//n not in (46,47):
+        return
+    width=len(rows)//n
+    for i in range(0,len(rows),width):
+        r=rows[i:i+width]
+        if r[0] not in NAMES or r[33]!=day.replace("-","") or r[35]=="Y":
+            continue
+        try:
+            when=int(datetime.strptime(day+r[1],"%Y-%m-%d%H%M%S").replace(tzinfo=KST).timestamp())
+            price,volume=int(r[2]),int(r[13])
+            if price>0 and volume>0:
+                yield r[0],when,price,volume
+        except ValueError:
+            continue
+
+
+def corr(x,y):
+    try: return correlation(x,y)
+    except StatisticsError: return 0.
+
+
+def classify(history):
+    if len(history)<121: return []
+    pairs=list(history)
+    spreads=[log(b/a) for a,b in pairs]
+    prior=spreads[:-1]
+    sd=pstdev(prior)
+    z=(spreads[-1]-fmean(prior))/sd if sd>1e-9 else 0
+    band=None
+    if abs(z)>=2:
+        xs,ys=prior[:-1],prior[1:]
+        u,v=fmean(xs),fmean(ys)
+        denom=sum((p-u)**2 for p in xs)
+        phi=sum((p-u)*(q-v) for p,q in zip(xs,ys))/denom if denom>1e-15 else 0
+        if 0<phi<1 and -log(2)/log(phi)<=600:
+            band=0 if z<0 else 1
+    signals=[]
+    x,y=([q[j]/p[j]-1 for p,q in zip(pairs,pairs[1:])] for j in (0,1))
+    for direction,(a,b) in enumerate(((x,y),(y,x))):
+        if band==direction:
+            signals.append(("B",direction))
+        if a[-1]<.001-1e-12 or b[-1]>0: continue
+        rho=corr(a[:-4],b[4:])
+        if rho>=.35 and rho-max(corr(b[:-4],a[4:]),corr(a,b))>=.10:
+            signals.append(("A",direction))
+            if band==direction: signals.append(("C",direction))
+    return signals
+
+
+class Engine:
+    def __init__(self, begin, end):
+        self.begin,self.end=begin,end
+        self.latest={}
+        self.series={s:deque(maxlen=121) for s,*_ in PAIRS}
+        self.last=None
+        self.cool={}
+        self.active=set()
+        self.open=[]
+        self.results=defaultdict(list)
+        self.count=Counter()
+        self.received=self.seconds=self.ready=self.reconnects=0
+        
+        self.recent=[]
+        self.last_tick=0
+
+    def reset(self):
+        self.latest.clear()
+        for h in self.series.values(): h.clear()
+        self.active.clear()
+        self.open.clear()
+
+    def trade(self,code,when,price,vol,receipt):
+        if not self.begin<=when<self.end or not 0<=receipt-when<=3: return
+        old=self.latest.get(code)
+        if old and (vol<=old[2] or when<old[0]): return
+        self.received+=1
+        self.last_tick=max(when,self.last_tick)
+        self.latest[code]=(when,price,vol)
+        for p in self.open:
+            if p["code"]!=code or when<=p["signal"]: continue
+            if "entry" not in p:
+                if when-p["signal"]<=5:
+                    p.update(entry=price,t=when)
+                continue
+            for m in MINS:
+                lag=when-p["t"]-60*m
+                if m not in p["done"] and 0<=lag<=15:
+                    p["done"].add(m)
+                    self.results[p["kind"]+str(m)].append((p["t"],code,when,(price-p["entry"])/p["entry"]))
+
+    def sample(self,now):
+        if self.last==now: return []
+        if self.last is not None and self.last+1!=now:
+            for h in self.series.values(): h.clear()
+            self.active.clear()
+        self.last=now
+        self.open=[p for p in self.open if now<=(p["t"]+615 if "entry" in p else p["signal"]+5)]
+        seen=set()
+        alerts=defaultdict(list)
+        live=eligible=False
+        for sector,a,b in PAIRS:
+            h=self.series[sector]
+            if any(k not in self.latest or not 0<=now-self.latest[k][0]<=2 for k in (a,b)):
+                h.clear()
+                continue
+            live=True
+            h.append((self.latest[a][1],self.latest[b][1]))
+            eligible |= len(h)>=121
+            for kind,rev in classify(h):
+                lead,follow=(b,a) if rev else (a,b)
+                key=kind,lead,follow
+                seen.add(key)
+                if key in self.active or now-self.cool.get(key,-1000)<300: continue
+                self.cool[key]=now
+                self.count[kind]+=1
+                self.open.append(dict(kind=kind,code=follow,signal=now,done=set()))
+                alerts[sector,lead,follow].append(kind)
+        self.active=seen
+        self.seconds+=int(live)
+        self.ready+=int(eligible)
+        events=[(now,s,a,b,k) for (s,a,b),k in alerts.items()]
+        self.recent=(self.recent+[(now,s,"+".join(k),NAMES[a],NAMES[b]) for _,s,a,b,k in events])[-8:]
+        return events
+
+    def result(self):
+        metrics={}
+        for k in "ABC":
+            for m in MINS:
+                values=sorted(self.results[k+str(m)])
+                free=0
+                balance=high=low=1.
+                dd=0.
+                trades=0
+                for enter,_,exit_t,gross in values:
+                    if enter<free: continue
+                    balance*=1+gross-COST
+                    high=max(high,balance)
+                    low=min(low,balance)
+                    dd=min(dd,balance/high-1)
+                    trades+=1
+                    free=exit_t
+                metrics[k+str(m)]=dict(total=self.count[k],done=len(values),
+                    hits=sum(x[-1]>0 for x in values),wins=sum(x[-1]>COST for x in values),
+                    net=sum(x[-1]-COST for x in values),trades=trades,balance=balance,high=high,low=low,dd=dd)
+        return dict(metrics=metrics,received=self.received,seconds=self.seconds,ready=self.ready,
+                    reconnects=self.reconnects,last_tick=self.last_tick,
+                    recent=list(self.recent))
+
+BRANCH="abc20-results-20261221"
+REPO="thdndpk-svg/k-stock-force-tracker"
+
+
+def request(host,path,body=None,headers=None,port=443,method=None):
+    c=http.client.HTTPSConnection(host,port,timeout=15)
+    try:
+        h={"User-Agent":"ABC20","Content-Type":"application/json",**(headers or {})}
+        c.request(method or ("GET" if body is None else "POST"),path,
+                  None if body is None else json.dumps(body).encode(),h)
+        r=c.getresponse()
+        if r.status==404 and method=="GET": return None
+        if not 200<=r.status<300: raise RuntimeError(f"HTTP {r.status}")
+        return json.loads(r.read())
+    finally: c.close()
+
+
+def combine(parts):
+    out=Engine(0,0).result()
+    for p in parts:
+        for k in ("seconds","ready","received","reconnects"): out[k]+=p[k]
+        out["last_tick"]=max(out["last_tick"],p["last_tick"])
+        out["recent"]=(out["recent"]+p["recent"])[-8:]
+        for label,v in p["metrics"].items():
+            a=out["metrics"][label]
+            for k in ("total","done","hits","wins","net","trades"): a[k]+=v[k]
+            a["dd"]=min(a["dd"],v["dd"],a["balance"]*v["low"]/a["high"]-1)
+            a["high"]=max(a["high"],a["balance"]*v["high"])
+            a["low"]=min(a["low"],a["balance"]*v["low"])
+            a["balance"]*=v["balance"]
+    return out
+
+
+def book_update(book,day,part,result,closed,now):
+    d=book.setdefault(day,{"parts":{}})
+    d["parts"][part]={"data":result,"closed":closed}
+    d["today"]=combine([d["parts"][k]["data"] for k in ("am","pm") if k in d["parts"]])
+    d["closed"]=all(d["parts"].get(k,{}).get("closed") for k in ("am","pm"))
+    d["published"]=now
+    d["ordinal"]=DAYS.index(day)+1
+    return book
+
+
+def publish(day,part,result,closed):
+    url=f"/repos/{REPO}/contents/abc20.json"
+    auth={"Authorization":"Bearer "+os.environ["GH_TOKEN"]}
+    old=request("api.github.com",url+"?ref="+BRANCH,headers=auth,method="GET")
+    book=json.loads(base64.b64decode(old["content"])) if old else {}
+    if book.get(day,{}).get("parts",{}).get(part,{}).get("closed"):
+        return
+    book_update(book,day,part,result,closed,int(time.time()))
+    content=json.dumps(book,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
+    body=dict(branch=BRANCH,message=f"ABC20 {day} {part} {'close' if closed else 'update'}",
+              content=base64.b64encode(content).decode())
+    if old: body["sha"]=old["sha"]
+    request("api.github.com",url,body,auth,method="PUT")
+
+
+def approval():
+    virtual=os.getenv("KIS_VIRTUAL","true").lower()
+    if virtual not in ("true","false","1","0","yes","no"): raise ValueError("server")
+    paper=virtual in ("true","1","yes")
+    key,secret=os.environ["KIS_APP_KEY"],os.environ["KIS_APP_SECRET"]
+    if not key or not secret: raise ValueError("configuration")
+    host="openapivts.koreainvestment.com" if paper else "openapi.koreainvestment.com"
+    token=request(host,"/oauth2/Approval",dict(grant_type="client_credentials",appkey=key,
+                  secretkey=secret),port=29443 if paper else 9443)["approval_key"]
+    if not token: raise ValueError("approval")
+    return token,31000 if paper else 21000
+
+
+async def feed(e,day,probe=False):
+    from websockets.asyncio.client import connect
+    token,port=await asyncio.to_thread(approval)
+    async with connect(f"ws://ops.koreainvestment.com:{port}/tryitout",open_timeout=12,
+                       close_timeout=2,ping_interval=None,proxy=None) as ws:
+        for code in list(NAMES)[:1 if probe else 18]:
+            msg={"header":{"approval_key":token,"custtype":"P","tr_type":"1","content-type":"utf-8"},
+                 "body":{"input":{"tr_id":TR,"tr_key":code}}}
+            await ws.send(json.dumps(msg))
+            await asyncio.sleep(.08)
+        while time.time()<e.end:
+            raw=await asyncio.wait_for(ws.recv(),timeout=45)
+            if isinstance(raw,bytes): raw=raw.decode()
+            if raw.startswith("{"):
+                data=json.loads(raw)
+                if data["header"]["tr_id"]=="PINGPONG":
+                    await ws.pong(raw.encode())
+                elif data.get("body",{}).get("rt_cd")!="0":
+                    raise ValueError("subscription")
+                elif probe and data["header"]["tr_id"]==TR:
+                    print("KIS subscription acknowledged. Live ticks require open market.")
+                    return
+            elif not probe:
+                for row in ticks(raw,day):
+                    e.trade(*row,time.time())
+
+
+async def reconnect(e,day):
+    while time.time()<e.end:
+        try:
+            await feed(e,day)
+        except Exception as err:
+            print("Feed unavailable",type(err).__name__,flush=True)
+            e.reset()
+            e.reconnects+=1
+            await asyncio.sleep(65)
+
+
+async def session(day,part):
+    start,end=window(day,part)
+    if time.time()>=end: return
+    await asyncio.sleep(max(0,start-15-time.time()))
+    e=Engine(start,end)
+    reader=asyncio.create_task(reconnect(e,day))
+    next_save=start+150
+    while time.time()<end:
+        now=int(time.time())
+        if now>=start:
+            e.sample(now)
+        if now>=next_save:
+            print("seconds / eligible / ticks",e.seconds,e.ready,e.received,flush=True)
+            try: await asyncio.to_thread(publish,day,part,e.result(),False)
+            except Exception as err: print("Snapshot unavailable",type(err).__name__)
+            next_save=now+180
+        await asyncio.sleep(max(.01,now+1.01-time.time()))
+    reader.cancel()
+    await asyncio.gather(reader,return_exceptions=True)
+    result=e.result()
+    for attempt in range(3):
+        try:
+            await asyncio.to_thread(publish,day,part,result,True)
+            break
+        except Exception:
+            if attempt==2: raise
+            await asyncio.sleep(5)
+    print("Coverage",result["seconds"],"eligible",result["ready"],"ticks",result["received"])
+    if not e.ready: raise RuntimeError("no eligible samples")
+
+
+def main():
+    command=sys.argv[1]
+    now=time.time()
+    day=datetime.fromtimestamp(now,KST).date().isoformat()
+    if command=="plan":
+        with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+            print("day="+(day if day in DAYS and now<window(day,"pm")[1] else ""),file=f)
+        return
+    if command=="probe":
+        asyncio.run(asyncio.wait_for(feed(Engine(0,now+70),day,True),70))
+    elif command in ("am","pm") and day in DAYS and day==sys.argv[2]:
+        asyncio.run(session(day,command))
+
+
+if __name__=="__main__":
+    try: main()
+    except Exception as exc:
+        print("ABC20 failed:",type(exc).__name__)
+        sys.exit(1)

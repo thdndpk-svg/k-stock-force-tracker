@@ -109,6 +109,90 @@ ul { margin:9px 0 0; padding-left:18px; color:#334155; font-size:13px; line-heig
   <div class="stamp" id="stamp">데이터 불러오는 중</div>
 </header>
 <main>
+<section class="panel" id="abc20">
+<style>
+#abc20 {border-top:3px solid #0f766e;line-height:1.5}
+#abc20 .controls{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0}
+#abc20 select,#abc20 button{background:white;color:#174e4c;border:1px solid #b1ceca;padding:7px;border-radius:7px;font:inherit;font-size:13px}
+#abc20 .small{font-size:12px;color:#526175;overflow-wrap:anywhere}
+#abc20 .abcrow{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:4px;align-items:center;padding:9px 0;border-bottom:1px solid #d8e2e9;font-size:13px}
+#abc20 .abcrow div:not(:first-child){text-align:right}
+#abc20 .abcrow small{display:block;color:#526175;font-size:11px}
+#abc20 summary{cursor:pointer;color:#135f59;margin-top:9px;font-size:13px}
+</style>
+<h2>ABC 모의검증 · 20거래일</h2>
+<div id="abc-health" class="small" role="status">첫 집계 대기 · 12월 21일 시작</div>
+<div class="controls">
+<select id="abc-day" aria-label="거래일"><option value="">최근 거래일</option></select>
+<select id="abc-scope" aria-label="기간"><option value="day">당일</option><option value="all">선택일까지 누적</option></select>
+<select id="abc-min" aria-label="보유 시간"><option value="1">1분</option><option value="3">3분</option><option value="5">5분</option><option value="10">10분</option></select>
+<button id="abc-update">조회</button></div>
+<div id="abc-score"></div>
+<details open><summary>선택일 최근 신호</summary><div id="abc-signals" class="small">수신 대기</div></details>
+<details><summary>검증 기준과 한계</summary><div class="small">
+9개 업종 18종목 고정 · KRX 체결을 1초 단위로 관찰합니다. A는 4초 선행 관계, B는 상대가격 평균회귀, C는 두 조건의 결합입니다. 4초는 검증 가정입니다.
+신호 다음 초부터 5초 이내 첫 체결과 목표 시각부터 15초 이내 첫 체결을 비교합니다. 적중은 상승, 순수익은 왕복 0.30% 차감 기준입니다.
+신호별 평균과 별개로 계좌는 겹치지 않은 정산 거래에만 순서대로 재투자합니다. 낙폭은 청산 잔고 기준입니다.
+오전 11시 15분 수집 작업 교체 시 재관찰합니다. 공백과 장 종료로 정산할 수 없는 신호는 비율에서 제외합니다.
+실제 주문은 없습니다. 화면은 약 3분마다 게시되는 요약으로, 전송 지연이 생길 수 있습니다.</div></details>
+</section>
+<script>
+(()=>{
+const el=k=>document.getElementById('abc-'+k);
+const label={A:'선행·후행',B:'평균회귀',C:'결합'};
+let book={},busy=false;
+const tm=t=>t?new Date(t*1000).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour12:false}):'없음';
+const pct=n=>Number.isFinite(n)?(100*n).toFixed(2)+'%':'—';
+function render(){
+ const day=el('day').value, d=book[day];
+ if(!d)return;
+ const days=Object.keys(book).sort().filter(x=>x<=day&&(el('scope').value==='all'||x===day));
+ const stale=Date.now()/1000-d.today.last_tick>420;
+ const status=d.closed?'집계 종료':stale?'지연 또는 중단':'수집 중';
+ el('health').textContent=day+' · '+d.ordinal+'/20 · '+status+' · KST 체결 '+tm(d.today.last_tick)+' · 게시 '+tm(d.published)+' · 분석 가능 '+Math.floor(d.today.ready/60)+'분'+(d.today.ready?'':' · 유효 표본 부족')+(days.length<d.ordinal&&el('scope').value==='all'?' · 누락일 있음':'');
+ el('score').replaceChildren();
+ const row=(items)=>{
+   const line=document.createElement('div');line.className='abcrow';
+   for(const [main,sub] of items){const cell=document.createElement('div'),s=document.createElement('small');cell.textContent=main;s.textContent=sub;cell.append(s);line.append(cell)}
+   el('score').append(line);
+ };
+ row([['전략','정산 / 신호'],['적중률','순수익 비율'],['평균 순수익률','계좌 수익률']]);
+ for(const k of 'ABC'){
+  let total=0,n=0,h=0,w=0,net=0,b=1,dd=0,peak=1,trades=0;
+  for(const date of days){
+   const r=book[date].today.metrics[k+el('min').value];
+   total+=r.total;n+=r.done;h+=r.hits;w+=r.wins;net+=r.net;
+   dd=Math.min(dd,r.dd,b*r.low/peak-1);peak=Math.max(peak,b*r.high);b*=r.balance;trades+=r.trades;
+  }
+  row([[k+' '+label[k],n+' / '+total],[pct(h/n),pct(w/n)],[pct(net/n),trades?pct(b-1):'—']]);
+  const note=document.createElement('div');note.className='small';note.textContent='미정산 '+(total-n)+' · 계좌 '+trades+'건 · 최대 낙폭 '+(trades?pct(dd):'—');el('score').append(note);
+ }
+ const signals=el('signals');signals.replaceChildren();
+ for(const [t,s,k,a,b] of [...d.today.recent].reverse()){
+  const p=document.createElement('p');p.textContent=tm(t)+' · '+s+' · '+k+' · '+a+' → '+b;signals.append(p)
+ }
+ if(!d.today.recent.length)signals.textContent=d.today.ready?'포착 신호 없음':'관찰 자료 부족';
+}
+async function refresh(){
+ if(busy)return;
+ busy=true;
+ try{
+ const res=await fetch('https://raw.githubusercontent.com/thdndpk-svg/k-stock-force-tracker/abc20-results-20261221/abc20.json?v='+Math.floor(Date.now()/90000),{cache:'no-store'});
+ if(!res.ok)throw Error();
+ const next=await res.json(),dates=Object.keys(next).sort().reverse(),prev=el('day').value;
+ if(!dates.length)throw Error();
+ const latest=Object.keys(book).sort().pop();
+ book=next;el('day').replaceChildren(...dates.map(d=>new Option(d,d)));
+ el('day').value=prev&&prev!==latest&&book[prev]?prev:dates[0];render();
+ }catch(_){el('health').textContent=Object.keys(book).length?'갱신 실패 · 이전 자료 표시 중':'아직 게시된 결과가 없거나 연결할 수 없습니다.'}
+ finally{busy=false}
+}
+for(const name of ['day','scope','min'])el(name).onchange=render;
+el('update').onclick=refresh;
+refresh();setInterval(()=>{if(!document.hidden)refresh()},90000);
+})();
+</script>
+
   <section class="metrics">
     <div class="metric"><span>분석 종목</span><b id="m-count">-</b></div>
     <div class="metric"><span>발굴 강함</span><b id="m-strong">-</b></div>

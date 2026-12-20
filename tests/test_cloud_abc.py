@@ -1,0 +1,67 @@
+import unittest
+import random
+from unittest.mock import patch
+import cloud_abc as c
+
+
+class CloudTest(unittest.TestCase):
+    def test_dates(self):
+        self.assertEqual(len(set(c.DAYS)),20)
+        self.assertEqual(c.window("2027-01-04","am")[1]-c.window("2027-01-04","am")[0],4500)
+        for d in c.DAYS:
+            self.assertEqual(c.window(d,'am')[1],c.window(d,'pm')[0])
+
+    def test_feed(self):
+        a=['']*47
+        a[0],a[1],a[2],a[13],a[33],a[46]='005930','090000','70000','42','20261221','KRX'
+        line='0|H0STCNT0|002|'+'^'.join(a+a)
+        self.assertEqual(len(list(c.ticks(line,c.DAYS[0]))),2)
+        self.assertFalse(list(c.ticks(line,c.DAYS[1])))
+
+    def test_real_lag(self):
+        r=random.Random(1)
+        moves=[r.uniform(-.002,.002) for _ in range(121)]
+        moves[-5:]=[-.001,.002,.002,.002,.002]
+        a=b=10000
+        series=[]
+        for i,m in enumerate(moves):
+            a*=1+m
+            b*=1+(moves[i-4] if i>=4 else 0)
+            series.append((a,b))
+        self.assertEqual(set(c.classify(series)),{('A',0),('B',0),('C',0)})
+        self.assertFalse(c.classify([(1,1)]*121))
+
+    def test_next_fill(self):
+        e=c.Engine(0,1000)
+        for k in ['005930','000660']: e.trade(k,2,10000,1,2)
+        with patch('cloud_abc.classify',return_value=[('A',0),('C',0)]):
+            e.sample(2)
+            e.sample(3)
+        for t,p in [(2,8000),(4,10100),(64,10101),(184,10000),(304,10400),(604,10500)]:
+            e.trade('000660',t,p,t,t)
+        r=e.result()['metrics']
+        self.assertEqual(r['A1']['total'],1)
+        self.assertEqual(r['C1']['hits'],1)
+        self.assertEqual(r['A1']['wins'],0)
+        self.assertAlmostEqual(r['A10']['net'],400/10100-.003)
+        self.assertEqual(r['B10']['done'],0)
+
+    def test_stale(self):
+        e=c.Engine(0,200)
+        e.trade('005930',4,9000,2,10)
+        self.assertEqual(e.received,0)
+        e.trade('005930',11,9000,3,11)
+        e.trade('005930',11,9000,3,11)
+        self.assertEqual(e.received,1)
+
+    def test_summary_only(self):
+        e=c.Engine(0,100)
+        e.results['B1']=[(0,'ABC',60,.02)]
+        e.count['B']=1
+        r=e.result()
+        self.assertNotIn('ABC',str(r))
+        data=c.book_update({},c.DAYS[0],'am',r,True,80)
+        c.book_update(data,c.DAYS[0],'pm',r,True,120)
+        v=data[c.DAYS[0]]['today']['metrics']['B1']
+        self.assertEqual(v['done'],2)
+        self.assertAlmostEqual(v['balance'],1.017**2)
