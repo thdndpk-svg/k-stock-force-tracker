@@ -130,6 +130,45 @@ def advance(db, day, sector, stamp, frame, candidates):
                        (day, sector, stamp, best["leader"], best["follower"], json.dumps(frame[best["follower"]])))
 
 
+ALERT_COOLDOWN = 300
+
+
+def record_alerts(db, day, stamp, frame, results):
+    """Record rising edges independently of the best-pair paper trade."""
+    db.execute("""CREATE TABLE IF NOT EXISTS lag_alerts(
+        day TEXT, t REAL, leader TEXT, follower TEXT, payload TEXT,
+        PRIMARY KEY(day,leader,follower,t))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS lag_active(
+        leader TEXT, follower TEXT, t REAL, PRIMARY KEY(leader,follower))""")
+    active = {(a, b) for a, b, t in db.execute("SELECT * FROM lag_active") if stamp-t <= 35}
+    db.execute("DELETE FROM lag_active")
+    events = []
+    for group in results:
+        names = group["members"]
+        for c in group["candidates"]:
+            # 1001/1000 - 1 can round just below 0.001.
+            if c["move"] < .001 - 1e-12 or c["following"] > 0:
+                continue
+            a, b = c["leader"], c["follower"]
+            db.execute("INSERT INTO lag_active VALUES(?,?,?)", (a, b, stamp))
+            if (a, b) in active:
+                continue
+            last = db.execute("SELECT max(t) FROM lag_alerts WHERE day=? AND leader=? AND follower=?",
+                              (day, a, b)).fetchone()[0]
+            if last is not None and stamp - last < ALERT_COOLDOWN:
+                continue
+            event = dict(sector=group["sector"], leader=a, follower=b, leaderName=names[a],
+                         followerName=names[b], move=c["move"], following=c["following"],
+                         rho=c["rho"], price=frame[b][1], stamp=stamp,
+                         time=datetime.fromtimestamp(stamp, KST).strftime("%H:%M:%S"))
+            db.execute("INSERT INTO lag_alerts VALUES(?,?,?,?,?)",
+                       (day, stamp, a, b, json.dumps(event, ensure_ascii=False)))
+            events.append(event)
+    recent = db.execute("SELECT payload FROM lag_alerts WHERE day=? ORDER BY t DESC, rowid DESC LIMIT 20",
+                        (day,)).fetchall()
+    return events, [json.loads(r[0]) for r in recent]
+
+
 def scan(path, groups, quotes, stamp):
     now = datetime.fromtimestamp(stamp, KST)
     day = now.date().isoformat()
@@ -162,6 +201,8 @@ def scan(path, groups, quotes, stamp):
             results.append(dict(sector=sector, members=members, count=count, candidates=candidates,
                                 total=total, done=done, wins=wins or 0, skips=skips or 0, mean=mean))
         results.sort(key=lambda r: -r["candidates"][0]["rho"] if r["candidates"] else 0)
+        alerts, recent = record_alerts(db, day, stamp, frame, results)
         size = sum(len(g) for g in groups.values())
         label = now.strftime("%m/%d %H:%M:%S KST")
-        return {"message": f"{label} · 시세 수신 {len(frame)}/{size}종목 · 당일 업종별 모의 결과", "rows": results}
+        return {"message": f"{label} · 시세 수신 {len(frame)}/{size}종목 · 당일 업종별 모의 결과", "rows": results,
+                "alerts": alerts, "recentAlerts": recent}

@@ -711,6 +711,10 @@ tr.stock-row:hover { background: #f8fafc; }
 <body>
 <header><h1>윤희야 대박나라 화이팅</h1></header>
 <main>
+  <aside hidden id="lagBanner" role="status" style="position:sticky;top:8px;z-index:15;padding:14px;background:#134e4a;color:white;border-radius:10px;margin-bottom:10px;max-height:30vh;overflow:auto">
+    <button type="button" id="lagDismiss" style="float:right">닫기</button>
+    <span id="lagMessage" style="line-height:1.7"></span>
+  </aside>
   <details style="background:white;padding:14px;margin-bottom:12px;border-radius:10px">
     <summary style="cursor:pointer"><b>선행·후행 모의검증</b> · 삼성전자 ↔ SK하이닉스</summary>
     <p><label><input type="checkbox" id="lagOn"> 실시간 갱신 때 두 종목을 우선 조회하고 기록</label></p>
@@ -726,6 +730,16 @@ tr.stock-row:hover { background: #f8fafc; }
     연속 63회부터 약 60초 시차를 비교합니다. 상관 0.35 이상이며 동시·역방향보다 각각 0.10 이상 높을 때만 후보로 표시합니다.<br>
     1순위 대장주가 0.1% 이상 오르고 후발주 상승률이 더 낮으면 다음 시세로 가상 진입, 그다음 시세로 종료합니다. 왕복 비용 0.30% 가정 · 실제 주문 없음</div>
     <div class="note">대장주 후보 → 후발주 후보 · 종목명 기반 분류 · 시세 누락이나 거래량 정체 시 해당 종목 쌍은 다시 관찰합니다.</div>
+    <div style="margin:12px 0;padding:12px;background:#effaf6;border-radius:10px">
+      <strong>아직 오르지 않은 후발주 알림</strong>
+      <p class="note">직전 약 30초 동안 대장주 후보가 0.10% 이상 오르고 후발주 후보가 보합 또는 하락한 경우입니다. 모든 후보 쌍을 확인하며 같은 쌍은 조건이 풀렸다가 다시 충족될 때 직전 알림과 최소 5분 간격으로 알립니다.</p>
+      <button id="alertToggle" type="button">브라우저 알림 켜기</button>
+      <button id="alertTest" type="button">알림 테스트</button>
+      <span class="note" id="alertStatus" role="status">앱 화면 알림 · 자동 탐색과 실시간 갱신을 켜고 탭을 열어 두세요.</span>
+      <details style="margin-top:10px"><summary style="cursor:pointer">오늘 포착한 기록 · 전체 업종 최근 20건</summary>
+        <div id="alertHistory" style="max-height:250px;overflow:auto">갱신 대기</div>
+      </details>
+    </div>
     <p class="note" id="scanStatus" aria-live="polite">기록 꺼짐</p>
     <div id="scanCards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px"></div>
   </details>
@@ -1395,7 +1409,65 @@ function setLiveStatus(text) {
 }
 let scanPinned = "", scanVersion = 0, scanBusy = false;
 const scanOn = document.querySelector("#scanOn"), scanFocus = document.querySelector("#scanFocus");
+let desktopAlerts = false, alertTimer;
+const alertStatus = document.querySelector("#alertStatus");
+const alertToggle = document.querySelector("#alertToggle");
+const alertBox = document.querySelector("#lagBanner");
+function clearBanner() {
+  clearTimeout(alertTimer);
+  alertBox.hidden = true;
+}
+function desktopMode(on, text) {
+  desktopAlerts = on;
+  alertToggle.textContent = on ? "브라우저 알림 끄기" : "브라우저 알림 켜기";
+  alertStatus.textContent = text;
+}
+alertToggle.onclick = async () => {
+  if (desktopAlerts) return desktopMode(false, "화면에서만 알립니다.");
+  try {
+    if (typeof Notification !== "undefined" && await Notification.requestPermission() === "granted")
+      return desktopMode(true, "이 탭에서 브라우저 알림 사용 중 · 실시간 갱신과 자동 탐색 필요");
+  } catch (_) {}
+  desktopMode(false, "브라우저 알림 권한을 확인하세요. 화면 알림은 계속됩니다.");
+};
+function notifyLag(title, body, tag) {
+  clearBanner();
+  alertBox.hidden = false;
+  document.querySelector("#lagMessage").textContent = title + " · " + body;
+  alertTimer = setTimeout(clearBanner, 30000);
+  if (!desktopAlerts) return;
+  try {
+    const notice = new Notification(title, {body, tag});
+    notice.onclick = () => { window.focus(); notice.close(); };
+    notice.onerror = () => desktopMode(false, "브라우저 전송 실패 · 화면에서만 알립니다.");
+    setTimeout(() => notice.close(), 30000);
+  } catch (_) { desktopMode(false, "브라우저 전송 실패 · 화면에서만 알립니다."); }
+}
+document.querySelector("#lagDismiss").onclick = clearBanner;
+document.querySelector("#alertTest").onclick = () =>
+  notifyLag("테스트 알림", "표시 확인용입니다. 실제 종목 신호가 아닙니다.", "lag-test");
+function describeLag(a) {
+  const pct = n => (n > 0 ? "+" : "") + (100*n).toFixed(2) + "%";
+  return `${a.time} KST · ${a.sector} · ${a.leaderName}(${a.leader}) ${pct(a.move)} → ${a.followerName}(${a.follower}) ${pct(a.following)} · ${a.price.toLocaleString("ko-KR")}원 · 시차 상관 ${a.rho.toFixed(2)}`;
+}
+function renderAlerts(report) {
+  if (report.recentAlerts) {
+    const history = document.querySelector("#alertHistory");
+    history.replaceChildren();
+    if (!report.recentAlerts.length) history.textContent = "오늘 포착된 신호가 없습니다.";
+    for (const a of report.recentAlerts) {
+      const row = document.createElement("p");
+      row.textContent = describeLag(a);
+      history.append(row);
+    }
+  }
+  const events = (report.alerts || []).filter(a => Math.abs(Date.now()/1000 - a.stamp) < 30);
+  if (!events.length) return;
+  const title = "후발주 관찰 · " + events.length + "건";
+  notifyLag(title, events.map(describeLag).join(" / "), "lag-" + events[0].stamp);
+}
 function resetScan() {
+  clearBanner();
   scanPinned = "";
   scanVersion++;
   document.querySelector("#scanCards").replaceChildren();
@@ -1403,6 +1475,7 @@ function resetScan() {
 }
 scanOn.onchange = scanFocus.onchange = document.querySelector("#scanReset").onclick = resetScan;
 function showScan(report) {
+  renderAlerts(report);
   if (report.pinned) scanPinned = report.pinned.join(",");
   document.querySelector("#scanStatus").textContent = report.message;
   document.querySelector("#scanCards").innerHTML = (report.rows || []).map(r => {
@@ -1457,6 +1530,8 @@ function startLive() {
   liveTimer = setInterval(liveRefresh, LIVE_INTERVAL_MS);
 }
 function stopLive() {
+  scanVersion++;
+  clearBanner();
   if (scanOn.checked) document.querySelector("#scanStatus").textContent += " · 관찰 중지";
   liveRunning = false;
   if (liveTimer) clearInterval(liveTimer);

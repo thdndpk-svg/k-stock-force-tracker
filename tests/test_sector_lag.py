@@ -107,3 +107,58 @@ class SectorTest(unittest.TestCase):
         t, price, vol = f[-1]["000660"]
         f[-1]["000660"] = (t+3, price, vol)
         self.assertEqual(compare(f,"005930","000660"), (0,None))
+
+
+class AlertTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name)/"sector.db"
+
+    def tick(self, i, lead=.001, follow=0):
+        t = START + 30*i
+        quote = {k: (t, 70000, 1000+i) for k in NAMES}
+        pair = dict(leader="005930", follower="000660", move=lead, following=follow, rho=.7)
+        with patch("sector_lag.discover", return_value=(63,[pair])):
+            return scan(self.path, {"반도체":NAMES}, quote, t)
+
+    def test_alerts_for_multiple_followers_after_warmup(self):
+        for i, frame in enumerate(frames()):
+            report = scan(self.path, {"반도체":NAMES}, frame, START+30*i)
+            if i < 62:
+                self.assertEqual(report["alerts"], [])
+            if i == 62:
+                self.assertEqual({x["follower"] for x in report["alerts"]}, {"000660","042700"})
+                self.assertEqual(report["rows"][0]["total"],1)
+                self.assertEqual(report["alerts"][0]["leaderName"], "삼성전자")
+                self.assertEqual(report["alerts"][0]["time"], "10:31:00")
+
+    def test_strict_filter_independent_of_paper(self):
+        self.assertEqual(self.tick(0, .005, .00001)["alerts"], [])
+        self.assertEqual(self.tick(1, .00099, -.001)["alerts"], [])
+        self.assertEqual(len(self.tick(2, 1001/1000-1, 0)["alerts"]),1)
+        self.assertNotIn("alerts",self.tick(2))
+
+    def test_rearm_after_five_minutes(self):
+        self.assertEqual(len(self.tick(0)["alerts"]),1)
+        self.assertFalse(self.tick(1,0)["alerts"])
+        self.assertFalse(self.tick(2)["alerts"])
+        for i in range(3,10):
+            self.assertFalse(self.tick(i,0)["alerts"])
+        report = self.tick(10,follow=-.005)
+        self.assertEqual(len(report["alerts"]),1)
+        self.assertEqual(len(report["recentAlerts"]),2)
+
+    def test_continuous_signal_is_not_repeated(self):
+        self.assertTrue(self.tick(0)["alerts"])
+        for i in range(1,13):
+            self.assertFalse(self.tick(i)["alerts"])
+        self.assertEqual(len(self.tick(13)["recentAlerts"]),1)
+
+    def test_history_limit_and_next_session(self):
+        for i in range(21):
+            self.tick(i*11)
+            r = self.tick(i*11+1,0)
+        self.assertEqual(len(r["recentAlerts"]),20)
+        self.assertGreater(r["recentAlerts"][0]["stamp"],r["recentAlerts"][-1]["stamp"])
+        self.assertFalse(self.tick(2880*3,0)["recentAlerts"])
