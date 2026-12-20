@@ -1,0 +1,14 @@
+name: Refresh mobile Pages
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "2-59/10 0-6 * * 1-5"
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  refresh:
+    uses: ./.github/workflows/mobile-analysis.yml
+    secrets: inherit
