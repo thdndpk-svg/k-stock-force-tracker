@@ -24,6 +24,7 @@ from paper_trading import DEFAULT_CASH, buy as paper_buy, buy_quantity as paper_
 from price_normalizer import normalize_history_to_snapshots, price_unit_factor
 from professional_analysis import build_professional_view
 from scoring import ForceTracker
+from lead_lag import PAIR, observe
 from theme_engine import classify_stock
 
 
@@ -709,6 +710,12 @@ tr.stock-row:hover { background: #f8fafc; }
 <body>
 <header><h1>윤희야 대박나라 화이팅</h1></header>
 <main>
+  <details style="background:white;padding:14px;margin-bottom:12px;border-radius:10px">
+    <summary style="cursor:pointer"><b>선행·후행 모의검증</b> · 삼성전자 ↔ SK하이닉스</summary>
+    <p><label><input type="checkbox" id="lagOn"> 실시간 갱신 때 두 종목을 우선 조회하고 기록</label></p>
+    <div class="note">실시간 ON 필요 · 당일 연속 63회부터 약 60초 후의 상관관계 측정 · 상관 0.35 이상 및 선행주 0.1% 이상 상승 시 다음 시세로 가상 진입, 그다음 시세로 종료 · 왕복 비용 0.30% 가정 · 주문 없음</div>
+    <div id="lagResult" style="white-space:pre-line;line-height:1.9" aria-live="polite">기록 꺼짐</div>
+  </details>
   <div class="toolbar">
     <div>
       <button id="refresh">분석 새로고침</button>
@@ -1375,18 +1382,24 @@ function setLiveStatus(text) {
 }
 async function liveRefresh() {
   if (!liveRunning) return;
+  const lag = document.querySelector("#lagOn").checked;
   const codes = currentItems.slice(0, 18).map(item => item.code).join(",");
   setLiveStatus("실시간 갱신 중");
   try {
-    const res = await fetch(`/api/live-refresh?codes=${encodeURIComponent(codes)}`);
+    const res = await fetch(`/api/live-refresh?codes=${encodeURIComponent(codes)}&lag=${lag ? 1 : 0}`);
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || "실시간 갱신 실패");
+    if (lag && document.querySelector("#lagOn").checked)
+      document.querySelector("#lagResult").textContent = data.leadLag || "기록 대기";
     await load();
     setLiveStatus(`실시간 ON ${data.priceRows || 0}종목`);
   } catch (err) {
     setLiveStatus(`실시간 오류: ${err.message}`);
   }
 }
+document.querySelector("#lagOn").onchange = e => {
+  document.querySelector("#lagResult").textContent = e.target.checked ? "실시간 갱신 대기" : "기록 꺼짐";
+};
 function startLive() {
   liveRunning = true;
   document.querySelector("#liveToggle").classList.add("live-on");
@@ -1746,6 +1759,10 @@ class Handler(BaseHTTPRequestHandler):
                     for code in ",".join(query.get("codes", [])).split(",")
                     if code.strip()
                 ][:18]
+                track = query.get("lag") == ["1"]
+                quotes = {}
+                if track:
+                    codes = list(dict.fromkeys([*PAIR, *codes]))[:18]
                 existing_rows = load_market_csv_rows(DATA_DIR / "kis_market.csv")
                 existing_by_code = {str(row.get("code", "")).zfill(6): row for row in existing_rows}
 
@@ -1757,6 +1774,12 @@ class Handler(BaseHTTPRequestHandler):
                 for code in codes:
                     fallback = existing_by_code.get(code, {})
                     price_payload = with_kis_retry(lambda code=code: client.inquire_price(code))
+                    if track and code in PAIR:
+                        raw = price_payload.get("output") or {}
+                        try:
+                            quotes[code] = (time.time(), float(raw["stck_prpr"]), float(raw["acml_vol"]))
+                        except (TypeError, ValueError, KeyError):
+                            pass
                     price_rows.extend(
                         market_rows_from_price_payload(
                             price_payload,
@@ -1777,6 +1800,11 @@ class Handler(BaseHTTPRequestHandler):
                     "priceRows": len(price_rows),
                     "updatedAt": int(time.time()),
                 }
+                if track:
+                    try:
+                        payload["leadLag"] = observe(DATA_DIR / "lead_lag.sqlite3", quotes)
+                    except Exception as exc:
+                        payload["leadLag"] = f"모의검증 기록 실패 ({type(exc).__name__})"
             except Exception as error:
                 payload = {"ok": False, "error": str(error)}
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
