@@ -1,0 +1,72 @@
+import unittest,json,importlib.util
+from unittest.mock import patch
+from datetime import datetime
+import cloud_abc as c
+import abc_overseas as us
+
+DAY=c.DAYS[0]
+T=c.window(DAY,'am')[0]+125
+def feed(ctx,t,price,delay=0):
+    row=['0']*25
+    row[0]='NQH27'
+    dt=datetime.fromtimestamp(t,us.KST)
+    row[7],row[8]=dt.strftime('%Y%m%d'),dt.strftime('%H%M%S')
+    row[10],row[11]=str(price),'1'
+    ctx.feed('0|HDFFF020|001|'+'^'.join(row),t+delay)
+
+def signal(flat=True,delay=0,active=True):
+    e=c.Engine(T-130,T+700)
+    e.us.active={'000660':['마이크론']} if active else {}
+    for t in range(T-120,T+1):
+        feed(e.us,t,20000 if t<T else 20010,delay)
+        e.trade('005930',t,10100 if t==T else 10000,t,t)
+        e.trade('000660',t,10000,t,t,flat)
+        with patch('cloud_abc.classify',return_value=[('A',0),('C',0)] if t==T else []):
+            e.sample(t)
+    return e
+
+class OverseasTest(unittest.TestCase):
+    def test_candidates(self):
+        row=dict(code='000660',vn=5,va=.2,ve=.1)
+        g=dict(latest='2026-12-18',pending=['2026-12-18',2,1],threshold=2,top=[[],[row],[]])
+        d=dict(updated=DAY+'T07:30+09:00',end='2026-12-18',drivers={'MU':g})
+        self.assertEqual(us.candidates(d,DAY),{'000660':['마이크론']})
+        row['vn']=4
+        self.assertFalse(us.candidates(d,DAY))
+        with self.assertRaises(ValueError):us.candidates(d,c.DAYS[1])
+
+    def test_stale_or_up_or_unmatched(self):
+        for e in [signal(False),signal(delay=600),signal(active=False)]:
+            self.assertFalse(e.count['X'])
+            self.assertEqual(e.count['A'],1)
+            self.assertEqual(e.count['C'],1)
+
+    def test_reconnect(self):
+        e=signal()
+        self.assertIsNone(e.us.move('NQH27',T+4))
+        e.reset()
+        self.assertFalse(e.us.quotes['NQH27'])
+
+    def test_settlement(self):
+        e=signal()
+        e.trade('000660',T+1,10000,T+1,T+1)
+        for m in c.MINS:
+            t=T+1+60*m
+            e.trade('000660',t,10100,t,t)
+            result=c.combine([e.result()])['metrics']['X'+str(m)]
+            self.assertEqual(result['total'],1)
+            self.assertEqual(result['hits'],1)
+            self.assertAlmostEqual(result['balance'],1.007)
+
+    @unittest.skipUnless(importlib.util.find_spec('cryptography'),'relay dependency absent')
+    def test_push(self):
+        import abc_stream
+        r=abc_stream.Relay('test',DAY,list(c.NAMES))
+        e=signal()
+        r.sample(e,T)
+        r.sample(e,T+1)
+        self.assertEqual(r.outbox.qsize(),1)
+        target=json.loads(r.outbox.get_nowait()[1]['msg'])['recent']
+        self.assertEqual(len(target),1)
+        self.assertEqual(target[0][2:],[ 'A+C','삼성전자','SK하이닉스'])
+        self.assertIn('마이크론 · NQ 선물↑',target[0][1])

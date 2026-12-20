@@ -34,8 +34,6 @@ class Relay:
         self.outbox=asyncio.Queue(32)
 
     def sample(self,e,now):
-        from cryptography.hazmat.primitives.asymmetric import ec,utils
-        from cryptography.hazmat.primitives import hashes
         changes=[]
         for code in self.names:
             item=e.latest.get(code)
@@ -44,16 +42,26 @@ class Relay:
                 continue
             changes.append(round(100*(item[1]/self.base.setdefault(code,item[1])-1),5))
         data=dict(day=self.day,sec=now,sent=int(time.time()*1000),tick=e.last_tick,
-                  changes=changes,timing=list(e.signal_times.values()) if self.day=="2026-12-21" else [],recent=[r for r in e.recent if now-r[0]<=12])
+                  overseas=e.us.status(now,self.names),changes=changes,timing=list(e.signal_times.values()) if self.day=="2026-12-21" else [],recent=[r for r in e.recent if now-r[0]<=12])
+        packet=self.sign(data)
+        if self.queue.full(): self.queue.get_nowait()
+        self.queue.put_nowait(packet)
+        targets=[]
+        for t,sector,kinds,a,b,*why in data["recent"]:
+            if t==now and {"A","C"}.intersection(kinds.split("+")):
+                title=(why[0]+" · 미상승 · "+sector) if why and why[0] else sector
+                targets.append([t,title,kinds,a,b])
+        if targets:
+            if self.outbox.full(): self.outbox.get_nowait()
+            self.outbox.put_nowait((now,self.sign(dict(day=self.day,sec=now,recent=targets))))
+
+    def sign(self,data):
+        from cryptography.hazmat.primitives.asymmetric import ec,utils
+        from cryptography.hazmat.primitives import hashes
         msg=json.dumps(data,ensure_ascii=False,separators=(",",":"))
         sig=self.key.sign(msg.encode(),ec.ECDSA(hashes.SHA256()))
         r,s=utils.decode_dss_signature(sig)
-        if self.queue.full(): self.queue.get_nowait()
-        packet=dict(msg=msg,sig=enc(r.to_bytes(32,"big")+s.to_bytes(32,"big")))
-        self.queue.put_nowait(packet)
-        if any(t==now and {"A","C"}.intersection(kinds.split("+")) for t,_,kinds,_,_ in data["recent"]):
-            if self.outbox.full(): self.outbox.get_nowait()
-            self.outbox.put_nowait((now,packet))
+        return dict(msg=msg,sig=enc(r.to_bytes(32,"big")+s.to_bytes(32,"big")))
 
     async def notify(self):
         while True:

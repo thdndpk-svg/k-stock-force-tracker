@@ -213,7 +213,13 @@ header{top:54px}
 <input id="fundq" type="number" inputmode="numeric" min="1" max="1000000" step="1" value="1000" required style="background:#0b1421;color:white;border-color:#39516b;text-align:right;font-weight:bold" aria-label="전략별 시작금 만원"><span>만원</span><button type="submit">적용</button></div>
 <small id="fundlabel" role="status"></small></form>
 <div class="tools" id="mins" style="margin-top:12px"></div>
-<div id="strategies"></div><div class="notice" id="leadq"></div></div>
+<section style="background:#102538;border:1px solid #2d5369;border-radius:12px;padding:14px;margin:12px 0;line-height:1.65">
+<b style="color:#60e2ca">미국 반응주 × 실시간 선물</b>
+<div id="overq">국내 장중 수집 대기</div>
+<strong id="overstats"></strong>
+<details><summary>후발주 알림 기준</summary>
+<small>ABC 18종목 중 미국 주식·지수 상승 후 장중 반응 상위 12위 이내, 이후 검증 5건 이상에서 평균 상승 및 시장 상회. 전일 종가와 60초 전 가격 이하인 A·C 후발주에 나스닥100(NQ) 또는 S&amp;P500(ES) 선물이 60초간 0.05% 이상 상승하면 기존 알림에 근거를 표시합니다. 선물 체결이 3초 넘게 지연되면 추가 표시를 중단합니다. A·C 동시 포착은 한 건으로 정산하며 별도 실주문은 없습니다.</small></details>
+</section><div id="strategies"></div><div class="notice" id="leadq"></div></div>
 </div>
 <div class="box" id="wallq"><div class="flex"><h3>업종별 종목 비교</h3><small id="wallnote"></small></div><div class="matrix" id="tiles"></div></div>
 <div class="split lower">
@@ -786,8 +792,9 @@ function updateQ(){
  $('livebar').hidden=!d?.relay||d.closed||d!==book[latest()];
  $('livebar').style.color=ok?colors[0]:colors[2];
  $('livestatus').textContent=ok?'● 실시간 · 체결 '+tm(f.tick)+' · 중계 '+Math.max(0,lastRx-f.sent)+'ms':'실시간 대기 또는 지연 · 저장된 집계 표시';
+ $('overq').textContent=ok&&f.overseas?'● '+f.overseas:d?.today?.overseas?'저장 시점 · '+d.today.overseas:'국내 장중 수집 대기';
  const recent=ok?f.recent.filter(r=>Date.now()-r[0]*1000<=10000):[];
- $('livealert').textContent=recent.length?recent.map(([t,s,k,a,b])=>tm(t)+' '+k+' '+s+' '+a+' → '+b).join('  /  '):ok?'최근 10초 신규 신호 없음':'';
+ $('livealert').textContent=recent.length?recent.map(([t,s,k,a,b,x])=>(x?'★ '+x+' · ':'')+tm(t)+' '+k+' '+s+' '+a+' → '+b).join('  /  '):ok?'최근 10초 신규 신호 없음':'';
  if(ok&&!wasLive){liveMode=true;replay=0}
  if(!ok)liveMode=false;
  $('livechoice').hidden=!ok;$('livechoice').textContent=liveMode?'집계 차트 보기':'실시간 보기';
@@ -856,13 +863,16 @@ function performance(){
  '<div class="flex"><small>기초 '+(valid||!d?wonQ(start):'—')+'</small><span>정산 잔고 '+(valid?wonQ(end):'—')+'</span></div>';
  return '<div class="strat"><div class="flex"><strong style="color:'+colors[i]+'">'+k+'　'+['선행·후행','평균회귀','결합'][i]+'</strong><strong>적중 '+rate(h,n)+'</strong></div><div class="bar"><i style="background:'+colors[i]+';width:'+(n?100*h/n:0)+'%"></i></div>'+money+'<div class="flex"><span>평균 순수익 '+pc(net/n)+'</span><span>계좌 '+pc(tr?b-1:NaN)+'</span></div><small>계좌 '+(d?tr+'건':'—')+' · 신호 정산 '+(d?n+' / '+total:'—')+'　순수익 비율 '+rate(w,n)+'　낙폭 '+pc(tr?dd:NaN)+'</small></div>';
  }).join('');
+ const xs=days.map(v=>v.metrics['X'+minute]).filter(Boolean);
+ const sumX=k=>xs.reduce((n,v)=>n+v[k],0),doneX=sumX('done');
+ $('overstats').textContent=(all?'누적':'당일')+' '+minute+'분 · 동시 충족 '+sumX('total')+'건 · 정산 '+doneX+'건'+(doneX?' · 적중 '+rate(sumX('hits'),doneX)+' · 평균 순수익 '+pc(sumX('net')/doneX):'');
  $('leadq').textContent=(all?'누적':'당일')+' · '+minute+'분 기준 · 왕복 비용 0.30% 적용'+' · 전액 재투자 환산'+(gap?' · 누락된 날 제외':d&&!d.closed?' · 장중 잠정':'');
  $('sectorlabel').textContent=minute+'분 · 적중 / 정산';
  $('hitq').innerHTML=[['업종',...ks],...names.map(n=>[n,...ks.map(k=>{
  let h=0,c=0;for(const date of days){const r=date.sectors?.[n]?.[k+minute];if(r){h+=r[0];c+=r[1]}}
  return c?rate(h,c)+'<br><small>'+h+' / '+c+'</small>':'—';
  })])].map(row=>'<div class="rec gridrow">'+row.map((s,i)=>'<span style="color:'+(colors[i-1]||'inherit')+'">'+s+'</span>').join('')+'</div>').join('');
- $('logq').innerHTML=(t?.recent||[]).slice().reverse().map(([ts,s,k,a,b])=>'<div class="flex rec"><small>'+tm(ts)+' · '+escQ(s)+'</small><b>'+escQ(a)+' → '+escQ(b)+'</b><span style="color:'+colors[0]+'">'+escQ(k)+'</span></div>').join('')||'<p class="dim">'+(!d?'첫 집계 후 실제 신호가 표시됩니다.':t.ready?'아직 포착된 신호가 없습니다.':'분석 표본을 모으는 중입니다.')+'</p>';
+ $('logq').innerHTML=(t?.recent||[]).slice().reverse().map(([ts,s,k,a,b,x])=>'<div class="flex rec"><small>'+(x?'★ '+escQ(x)+'<br>':'')+tm(ts)+' · '+escQ(s)+'</small><b>'+escQ(a)+' → '+escQ(b)+'</b><span style="color:'+colors[0]+'">'+escQ(k)+'</span></div>').join('')||'<p class="dim">'+(!d?'첫 집계 후 실제 신호가 표시됩니다.':t.ready?'아직 포착된 신호가 없습니다.':'분석 표본을 모으는 중입니다.')+'</p>';
 }
 function bounds(rows){
  const v=rows.flatMap(r=>r.slice(1)).filter(Number.isFinite);
@@ -988,7 +998,7 @@ body.world main,body.world header,body:not(.world) #discovery{display:none}
 <details><summary>어떤 종목을 어떻게 골랐나요?</summary>
 <p>현재 시가총액 상위 종목 중 코스피·코스닥에서 각각 최대 100종목을 조사합니다. 미국 정규장과 선물 거래일의 확정 일봉을 다음 국내 거래일에 한 번만 연결합니다. 국내 휴장 중 여러 미국 거래일이 있으면 복리로 합칩니다. 선물은 일봉 기준으로 한국장 직전 실시간 선물 변동과 다릅니다.</p>
 <p>앞 75%에서 기준 이상 오른 사례가 12회 이상, 그 외 비교일이 40회 이상이어야 합니다. 같은 시장 분석 종목의 동일 가중 평균을 뺀 뒤, 조건일과 비교일의 평균 차이를 구합니다. 이 차이와 조건일 평균 수익률이 모두 양수인 후보만 표본 수로 보정해 상위 12개를 표시합니다. 뒤 25%는 순위 선정에 쓰지 않습니다.</p>
-<p>검증 구간도 시장 상회 필터는 검증 사례 5회 이상이면서 평균 수익률과 시장 대비 평균이 모두 양수인 경우입니다. 현재 종목 기준의 과거 분석이라 생존 편향과 우연한 동반 상승이 있을 수 있습니다. 인과관계나 매매 수익을 보장하지 않습니다. 비용 차감 전이며 ABC 계좌·푸시에는 반영되지 않습니다.</p>
+<p>검증 구간도 시장 상회 필터는 검증 사례 5회 이상이면서 평균 수익률과 시장 대비 평균이 모두 양수인 경우입니다. 현재 종목 기준의 과거 분석이라 생존 편향과 우연한 동반 상승이 있을 수 있습니다. 인과관계나 매매 수익을 보장하지 않습니다. 비용 차감 전입니다. ABC 모의검증 탭에서 미국 장중 반응 후보와 실시간 선물이 함께 확인된 A·C 신호를 구분합니다.</p>
 <small>자료 출처　한국투자증권 종목 마스터 · 네이버 금융 · Yahoo Finance</small></details>
 </section>
 <script>

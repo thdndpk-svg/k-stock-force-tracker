@@ -1,9 +1,10 @@
-"""ABC20 forward paper comparison. Only subscribes to KRX trades."""
+"""ABC20 forward paper comparison. Read-only KRX and overseas market data."""
 from datetime import datetime, timezone, timedelta
 from collections import deque, defaultdict, Counter
 from statistics import correlation, StatisticsError, fmean, pstdev
 from math import log
 import asyncio
+import abc_overseas as overseas
 import json
 import os
 import time
@@ -49,7 +50,7 @@ def window(day, part):
     return midnight+60*a,midnight+60*b
 
 
-def ticks(raw, day):
+def ticks(raw, day, with_change=False):
     fields = raw.split("|",3)
     if len(fields)!=4 or fields[:2]!=["0",TR] or not fields[2].isdigit():
         return
@@ -67,7 +68,7 @@ def ticks(raw, day):
             when=int(datetime.strptime(day+r[1],"%Y-%m-%d%H%M%S").replace(tzinfo=KST).timestamp())
             price,volume=int(r[2]),int(r[13])
             if price>0 and volume>0:
-                yield r[0],when,price,volume
+                yield (r[0],when,price,volume)+((r[3] in ("3","4","5"),) if with_change else ())
         except ValueError:
             continue
 
@@ -109,6 +110,7 @@ class Engine:
     def __init__(self, begin, end):
         self.begin,self.end=begin,end
         self.latest={}
+        self.us=overseas.Context()
         self.series={s:deque(maxlen=121) for s,*_ in PAIRS}
         self.last=None
         self.cool={}
@@ -130,16 +132,18 @@ class Engine:
 
     def reset(self):
         self.latest.clear()
+        self.us.clear()
         self.baseline.clear()
         self.crossed.clear()
         for h in self.series.values(): h.clear()
         self.active.clear()
         self.open.clear()
 
-    def trade(self,code,when,price,vol,receipt):
+    def trade(self,code,when,price,vol,receipt,flat=False):
         if not self.begin<=when<self.end or not 0<=receipt-when<=3: return
         old=self.latest.get(code)
         if old and (vol<=old[2] or when<old[0]): return
+        self.us.flat[code]=flat
         self.receipts[code]=int(receipt*1000)
         base=self.baseline.get(code)
         if base and price*1000>=base*1001:
@@ -194,7 +198,13 @@ class Engine:
         self.seconds+=int(live)
         self.ready+=int(eligible)
         events=[(now,s,a,b,k) for (s,a,b),k in alerts.items()]
-        self.recent=(self.recent+[(now,s,"+".join(k),NAMES[a],NAMES[b]) for _,s,a,b,k in events])[-8:]
+        for _,s,a,b,k in events:
+            reason=self.us.match(b,self.series[s],list(NAMES).index(b)%2,now) if "A" in k or "C" in k else ""
+            if reason:
+                self.count["X"]+=1
+                self.open.append(dict(kind="X",code=b,signal=now,done=set()))
+            self.recent.append((now,s,"+".join(k),NAMES[a],NAMES[b],reason))
+        self.recent=self.recent[-12:]
         self.signal_times={k:v for k,v in self.signal_times.items() if now-k[0]<=10}
         for sec,sector,leader,follow,kinds in events:
             if "A" in kinds:
@@ -231,7 +241,7 @@ class Engine:
         metrics={}
         sectors={}
         sector_for={code:s for s,a,b in PAIRS for code in (a,b)}
-        for k in "ABC":
+        for k in "ABCX":
             for m in MINS:
                 values=sorted(self.results[k+str(m)])
                 for _,code,_,gross in values:
@@ -254,7 +264,7 @@ class Engine:
                 metrics[k+str(m)]=dict(total=self.count[k],done=len(values),
                     hits=sum(x[-1]>0 for x in values),wins=sum(x[-1]>COST for x in values),
                     net=sum(x[-1]-COST for x in values),trades=trades,balance=balance,high=high,low=low,dd=dd)
-        return dict(mobile_check=dict(status=self.monitor_status,samples=list(self.display_samples)),chart=self.chart(),metrics=metrics,sectors=sectors,received=self.received,seconds=self.seconds,ready=self.ready,
+        return dict(overseas=self.us.status(self.last or 0,NAMES),mobile_check=dict(status=self.monitor_status,samples=list(self.display_samples)),chart=self.chart(),metrics=metrics,sectors=sectors,received=self.received,seconds=self.seconds,ready=self.ready,
                     reconnects=self.reconnects,last_tick=self.last_tick,
                     recent=list(self.recent))
 
@@ -280,7 +290,8 @@ def combine(parts):
     for p in parts:
         for k in ("seconds","ready","received","reconnects"): out[k]+=p[k]
         out["last_tick"]=max(out["last_tick"],p["last_tick"])
-        out["recent"]=(out["recent"]+p["recent"])[-8:]
+        out["overseas"]=p.get("overseas","")
+        out["recent"]=(out["recent"]+p["recent"])[-12:]
         for sector,rows in p.get("sectors",{}).items():
             for key,(hits,n) in rows.items():
                 pair=out["sectors"].setdefault(sector,{}).setdefault(key,[0,0])
@@ -350,21 +361,43 @@ async def feed(e,day,probe=False):
                  "body":{"input":{"tr_id":TR,"tr_key":code}}}
             await ws.send(json.dumps(msg))
             await asyncio.sleep(.08)
+        pending=set()
+        kr_ack=False
+        if not e.us.disabled:
+            for code in overseas.CONTRACTS:
+                msg["body"]["input"]={"tr_id":overseas.FTR,"tr_key":code}
+                await ws.send(json.dumps(msg))
+                pending.add(code)
+                await asyncio.sleep(.12)
         while time.time()<e.end:
-            raw=await asyncio.wait_for(ws.recv(),timeout=45)
+            try:raw=await asyncio.wait_for(ws.recv(),timeout=5 if probe and kr_ack else 45)
+            except asyncio.TimeoutError:
+                if probe and kr_ack:return
+                raise
             if isinstance(raw,bytes): raw=raw.decode()
             if raw.startswith("{"):
                 data=json.loads(raw)
                 if data["header"]["tr_id"]=="PINGPONG":
                     await ws.pong(raw.encode())
+                elif data["header"]["tr_id"]==overseas.FTR:
+                    code=data["header"].get("tr_key","").strip()
+                    if code in pending:
+                        pending.remove(code)
+                        ok=data.get("body",{}).get("rt_cd")=="0"
+                        e.us.states[code]="체결 대기" if ok else "구독 거절"
+                        print("Futures",code,"acknowledged" if ok else "rejected",flush=True)
                 elif data.get("body",{}).get("rt_cd")!="0":
                     raise ValueError("subscription")
                 elif probe and data["header"]["tr_id"]==TR:
                     print("KIS subscription acknowledged. Live ticks require open market.")
-                    return
+                    kr_ack=True
+                if probe and kr_ack and not pending:return
             elif not probe:
-                for row in ticks(raw,day):
-                    e.trade(*row,time.time())
+                if raw.startswith("0|"+overseas.FTR+"|"):
+                    e.us.feed(raw,time.time())
+                else:
+                    for code,when,price,vol,flat in ticks(raw,day,True):
+                        e.trade(code,when,price,vol,time.time(),flat)
 
 
 async def reconnect(e,day):
@@ -373,6 +406,7 @@ async def reconnect(e,day):
             await feed(e,day)
         except Exception as err:
             print("Feed unavailable",type(err).__name__,flush=True)
+            if not e.received:e.us.disabled=True
             e.reset()
             e.reconnects+=1
             await asyncio.sleep(65)
@@ -421,6 +455,7 @@ async def session(day,part):
     if time.time()>=end: return
     await asyncio.sleep(max(0,start-15-time.time()))
     e=Engine(start,end)
+    context=asyncio.create_task(overseas.refresh(e.us,day,end))
     reader=asyncio.create_task(reconnect(e,day))
     relay=sender=writer=notifier=None
     try:
@@ -456,7 +491,7 @@ async def session(day,part):
             writer=asyncio.create_task(save(snapshot()))
             next_save=now+45
         await asyncio.sleep(max(.01,now+1.01-time.time()))
-    tasks=[reader]+([sender] if sender else [])
+    tasks=[reader,context]+([sender] if sender else [])
     if watcher: tasks.append(watcher)
     if notifier: tasks.append(notifier)
     for task in tasks: task.cancel()
@@ -483,7 +518,13 @@ def main():
             print("day="+(day if day in DAYS and now<window(day,"pm")[1] else ""),file=f)
         return
     if command=="probe":
-        asyncio.run(asyncio.wait_for(feed(Engine(0,now+70),day,True),70))
+        check=Engine(0,now+70)
+        asyncio.run(asyncio.wait_for(feed(check,day,True),70))
+        report=check.us.status(now,NAMES)
+        print("Subscription probe",report)
+        if os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+                print("ABC20 · "+report+" (구독 응답만 확인, 체결 별도 검증)",file=f)
     elif command in ("am","pm") and day in DAYS and day==sys.argv[2]:
         asyncio.run(session(day,command))
 
