@@ -189,6 +189,7 @@ header{top:54px}
 <div class="tools"><select id="qday" aria-label="거래일"><option>첫 거래일 대기</option></select><select id="qscope" aria-label="성과 기간"><option value="day">당일</option><option value="all">선택일까지 누적</option></select><button id="reloadq">↻ 갱신</button></div></div>
 <div class="notice" id="healthq" role="status">수집 상태 확인 중</div>
 <div id="livebar" hidden style="padding:12px;background:#112838;border-radius:10px;margin-top:10px"><div class="flex"><b id="livestatus"></b><button id="livechoice">실시간 보기</button></div><div id="livealert" aria-live="polite"></div><small>중계 시간은 서버 전송부터 기기 수신까지의 추정치입니다. 성과와 아래 체결 건수는 저장 시점 기준입니다.</small></div>
+<details id="timingq" class="notice"><summary id="timelast">이 기기의 A·C 신호 표시 시간 · 첫 측정 대기</summary><div id="timeparts"></div><small>12월 21일 · 앱 상단 신호가 화면에 보일 때만 측정합니다. 직전 1초 표본보다 대장주가 0.1% 이상 오른 첫 체결의 거래소 시각은 초 단위입니다. 두 번째 화면 갱신 직전까지의 추정치이며 기기 시계 차이가 포함됩니다. 기록은 이 브라우저에만 저장됩니다.</small><p id="timelist"></p></details>
 <div class="box vitals" id="vital"></div>
 <div class="split">
 <div class="box">
@@ -699,6 +700,41 @@ function disconnectQ(){
  if(prev)prev.close();
  packet=null;liveRows=[];clearInterval(beat);
 }
+const lagKey='abc-timing-20261221', lagSeen=new Set();
+let lagLog=[];
+try{lagLog=JSON.parse(localStorage.getItem(lagKey)||'[]');if(!Array.isArray(lagLog))lagLog=[]}catch{}
+function showLag(){
+ const v=lagLog.at(-1);
+ if(!v)return;
+ const seconds=n=>(n/1000).toFixed(2)+'초';
+ const measured=x=>x<0?'시계 오차':seconds(x);
+ const describe=r=>tm(r.ev)+' '+pairs[names[Math.floor(r.n/2)]][r.n%2]+' → '+pairs[names[Math.floor(r.n/2)]][1-r.n%2]+' · '+measured(r.paint-r.ing);
+ $('timelast').textContent=describe(v)+' (수집기 수신→표시)';
+ $('timeparts').textContent='체결 시각 기준 약 '+measured(v.paint-v.tr*1000)+' · 수신→포착 '+measured(v.det-v.ing)+' · 포착→표시 '+measured(v.paint-v.det)+' · 화면 처리 '+measured(v.paint-v.rx);
+ $('timelist').textContent=lagLog.slice(-10).reverse().map(describe).join(' / ');
+}
+showLag();
+function noteLag(f,rx){
+ if(f.day!=='2026-12-21'||!f.timing?.length||document.hidden||!activeQ())return;
+ const bar=$('livealert'),rect=bar.getBoundingClientRect();
+ if(!rect.height||rect.bottom<=0||rect.top>=innerHeight)return;
+ const events=f.timing.filter(([ev,n])=>f.recent.some(([t,s,k,a])=>ev===t&&k.includes('A')&&s===names[Math.floor(n/2)]&&pairs[s][n%2]===a)&&!lagSeen.has(ev+'-'+n));
+ if(!events.length)return;
+ requestAnimationFrame(()=>requestAnimationFrame(()=>{
+ const paint=Date.now(),pos=bar.getBoundingClientRect();
+ if(!activeQ()||!pos.height||pos.bottom<=0||pos.top>=innerHeight)return;
+ for(const [ev,n,tr,ing,det] of events){
+ const id=ev+'-'+n;
+ if(lagSeen.has(id)||!bar.textContent.includes(tm(ev))||!bar.textContent.includes(pairs[names[Math.floor(n/2)]][n%2]))continue;
+ lagSeen.add(id);
+ const record={ev,n,tr,ing,det,sent:f.sent,rx,paint};
+ lagLog.push(record);lagLog=lagLog.slice(-100);
+ try{localStorage.setItem(lagKey,JSON.stringify(lagLog))}catch{}
+ showLag();
+ }
+ }));
+}
+
 function linkQ(){
  const d=current(),c=d?.relay;
  const id=activeQ()&&c&&!d.closed&&d===book[latest()]&&Math.abs(Date.now()/1000-d.published)<300?c.verify:'';
@@ -716,6 +752,7 @@ function linkQ(){
  };
  ws.onclose=()=>{if(sock===ws){disconnectQ();nextTry=Date.now()+4000}};
  ws.onmessage=async ev=>{
+ const arrived=Date.now();
  if(ws!==sock||typeof ev.data!=='string'||ev.data.length>12000)return;
  try{
  const r=JSON.parse(ev.data);
@@ -727,7 +764,7 @@ function linkQ(){
  if(ws!==sock||f.day!==$('qday').value||f.sec<=(packet?.sec||0)||Math.abs(Date.now()-f.sent)>3500||f.changes.length!==18)return;
  lastRx=Date.now();packet=f;
  liveRows.push(f);liveRows=liveRows.filter(v=>f.sec-v.sec<=900);
- updateQ();if(liveMode&&!replay){draw();tiles()}
+ updateQ();noteLag(f,arrived);if(liveMode&&!replay){draw();tiles()}
  }catch{}
  };
 }

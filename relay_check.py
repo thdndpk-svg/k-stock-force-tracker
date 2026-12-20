@@ -44,6 +44,7 @@ async def check():
                 e.trade(k,t,10000+j*(i+1)*10,j+1,t)
             e.sample(t)
             e.recent=[(t,"반도체","A","삼성전자","SK하이닉스")]
+            e.signal_times={(t,0):[t,0,t,t*1000,int(time.time()*1000)]}
             relay.sample(e,t)
             await stream.send(tx,"broadcast",dict(type="broadcast",event="frame",
                               payload=relay.queue.get_nowait()),"f",topic)
@@ -51,6 +52,7 @@ async def check():
             await asyncio.sleep(.15)
             if ("실시간" in await page.inner_text("#modeq") and
                 "삼성전자" in await page.inner_text("#livealert") and
+                "수집기 수신" in await page.inner_text("#timelast") and
                 "+" in await page.inner_text("#legendq")):
                 print("PASS mobile chart and alert through Supabase",flush=True)
                 await browser.close()

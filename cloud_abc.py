@@ -121,9 +121,17 @@ class Engine:
         self.traces={s:deque(maxlen=181) for s,*_ in PAIRS}
         self.recent=[]
         self.last_tick=0
+        self.receipts={}
+        self.baseline={}
+        self.crossed={}
+        self.signal_times={}
+        self.display_samples=[]
+        self.monitor_status="off"
 
     def reset(self):
         self.latest.clear()
+        self.baseline.clear()
+        self.crossed.clear()
         for h in self.series.values(): h.clear()
         self.active.clear()
         self.open.clear()
@@ -132,6 +140,10 @@ class Engine:
         if not self.begin<=when<self.end or not 0<=receipt-when<=3: return
         old=self.latest.get(code)
         if old and (vol<=old[2] or when<old[0]): return
+        self.receipts[code]=int(receipt*1000)
+        base=self.baseline.get(code)
+        if base and price*1000>=base*1001:
+            self.crossed.setdefault(code,(when,self.receipts[code]))
         self.received+=1
         self.last_tick=max(when,self.last_tick)
         self.latest[code]=(when,price,vol)
@@ -183,6 +195,14 @@ class Engine:
         self.ready+=int(eligible)
         events=[(now,s,a,b,k) for (s,a,b),k in alerts.items()]
         self.recent=(self.recent+[(now,s,"+".join(k),NAMES[a],NAMES[b]) for _,s,a,b,k in events])[-8:]
+        self.signal_times={k:v for k,v in self.signal_times.items() if now-k[0]<=10}
+        for sec,sector,leader,follow,kinds in events:
+            if "A" in kinds:
+                key=(sec,list(NAMES).index(leader))
+                first=self.crossed.get(leader,(self.latest[leader][0],self.receipts[leader]))
+                self.signal_times[key]=[*key,*first,int(time.time()*1000)]
+        self.baseline={k:v[1] for k,v in self.latest.items()}
+        self.crossed.clear()
         return events
 
     def chart(self):
@@ -234,7 +254,7 @@ class Engine:
                 metrics[k+str(m)]=dict(total=self.count[k],done=len(values),
                     hits=sum(x[-1]>0 for x in values),wins=sum(x[-1]>COST for x in values),
                     net=sum(x[-1]-COST for x in values),trades=trades,balance=balance,high=high,low=low,dd=dd)
-        return dict(chart=self.chart(),metrics=metrics,sectors=sectors,received=self.received,seconds=self.seconds,ready=self.ready,
+        return dict(mobile_check=dict(status=self.monitor_status,samples=list(self.display_samples)),chart=self.chart(),metrics=metrics,sectors=sectors,received=self.received,seconds=self.seconds,ready=self.ready,
                     reconnects=self.reconnects,last_tick=self.last_tick,
                     recent=list(self.recent))
 
@@ -358,6 +378,44 @@ async def reconnect(e,day):
             await asyncio.sleep(65)
 
 
+async def monitor_mobile(e,day):
+    """Read the public app. Do not upload personal browser telemetry."""
+    while time.time()<e.end:
+        try:
+            from playwright.async_api import async_playwright
+            async with async_playwright() as pw:
+                browser=await pw.chromium.launch(channel="chrome",headless=True,env={k:v for k,v in os.environ.items() if k in ("HOME","PATH","LANG","TMPDIR")})
+                page=await browser.new_page(viewport={"width":390,"height":844})
+                await page.goto("https://thdndpk-svg.github.io/k-stock-force-tracker/#abc20",wait_until="domcontentloaded")
+                await page.wait_for_selector("#timingq",timeout=15000)
+                last_ok=time.time()
+                seen={(r['ev'],r['n']) for r in e.display_samples}
+                while time.time()<e.end:
+                    status=await page.inner_text("#livestatus",timeout=5000)
+                    if status.startswith("● 실시간"): last_ok=time.time()
+                    e.monitor_status="receiving" if status.startswith("● 실시간") else "waiting"
+                    records=await page.evaluate("() => JSON.parse(localStorage.getItem('abc-timing-20261221')||'[]')")
+                    for r in records:
+                        if not all(isinstance(r.get(k),int) for k in ('ev','n','tr','ing','det','sent','rx','paint')): continue
+                        key=r['ev'],r['n']
+                        if key not in seen and e.signal_times.get(key)==[r[k] for k in ('ev','n','tr','ing','det')]:
+                            e.display_samples.append({k:r[k] for k in ('ev','n','tr','ing','det','sent','rx','paint')})
+                            seen.add(key)
+                            e.display_samples=e.display_samples[:100]
+                    if time.time()-last_ok>120:
+                        await page.reload(wait_until="domcontentloaded")
+                        last_ok=time.time()
+                    await asyncio.sleep(2)
+                await browser.close()
+        except ImportError:
+            e.monitor_status="unavailable"
+            return
+        except Exception as exc:
+            print("Mobile check retry",type(exc).__name__,flush=True)
+            e.monitor_status="retrying"
+            await asyncio.sleep(15)
+
+
 async def session(day,part):
     start,end=window(day,part)
     if time.time()>=end: return
@@ -383,6 +441,7 @@ async def session(day,part):
         try: await asyncio.to_thread(publish,day,part,data,False)
         except Exception as err: print("Snapshot unavailable",type(err).__name__)
 
+    watcher=asyncio.create_task(monitor_mobile(e,day)) if day=="2026-12-21" and relay else None
     next_save=start if relay else start+45
     while time.time()<end:
         now=int(time.time())
@@ -397,6 +456,7 @@ async def session(day,part):
             next_save=now+45
         await asyncio.sleep(max(.01,now+1.01-time.time()))
     tasks=[reader]+([sender] if sender else [])
+    if watcher: tasks.append(watcher)
     for task in tasks: task.cancel()
     await asyncio.gather(*tasks,return_exceptions=True)
     if writer: await writer

@@ -111,3 +111,16 @@ class CloudTest(unittest.TestCase):
         self.assertNotIn('10200',str(frame['changes']))
         r.sample(e,6)
         self.assertIsNone(json.loads(r.queue.get_nowait()['msg'])['changes'][0])
+
+    def test_first_crossing_not_last_trade(self):
+        e=c.Engine(0,500)
+        for code in ('005930','000660'): e.trade(code,10,10000,1,10)
+        e.sample(10)
+        e.trade('005930',10,10009,2,10.1)
+        e.trade('005930',10,10010,3,10.25)
+        e.trade('005930',10,10020,4,10.75)
+        with patch('cloud_abc.classify',return_value=[('A',0),('C',0)]),patch('cloud_abc.time.time',return_value=11.125):
+            e.sample(11)
+        self.assertEqual(e.signal_times[(11,0)],[11,0,10,10250,11125])
+        e.sample(22)
+        self.assertFalse(e.signal_times)
