@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import socket
+import os
 import time
 import webbrowser
 from datetime import date
@@ -15,7 +16,7 @@ from config import DATA_DIR, REPORT_DIR, get_kis_config
 from csv_utils import parse_date, write_csv
 from data_loader import discover_investor_csvs, discover_market_csv, load_history_dir, load_market_snapshots, merge_krx_investor_csvs
 from global_signals import load_global_signals
-from kis_client import KisApiError, KisClient, save_json
+from kis_client import KisTransientError, KisApiError, KisClient, save_json
 from kis_supply import aggregate_supply_rows, load_market_csv_rows, market_rows_from_supply_rows, market_rows_from_volume_rank, merge_market_rows, save_market_csv, save_supply_csv
 from krx_downloader import fetch_krx_bundle
 from price_normalizer import normalize_history_to_snapshots
@@ -176,6 +177,8 @@ def run_fetch_kis_supply(args: argparse.Namespace) -> int:
     save_json(raw_dir / "volume_rank.json", volume_payload)
     volume_rows = market_rows_from_volume_rank(volume_payload)
 
+    if os.getenv("KIS_REQUIRE_MOBILE_DATA")=="1" and not (foreign_rows and institution_rows and volume_rows):
+        raise KisApiError("Incomplete KIS supply or volume data; preserving last deployment")
     foreign_path = save_supply_csv(output_dir / "kis_외국인_순매수.csv", foreign_rows)
     institution_path = save_supply_csv(output_dir / "kis_기관_순매수.csv", institution_rows)
     market_path = save_market_csv(DATA_DIR / "kis_market.csv", merge_market_rows(market_rows_from_supply_rows(foreign_rows + institution_rows) + volume_rows))
@@ -246,13 +249,23 @@ def run_fetch_krx(args: argparse.Namespace) -> int:
 def with_retry(call, retries: int = 3):
     for attempt in range(retries + 1):
         try:
-            return call()
+            result = call()
+            if isinstance(result,dict) and str(result.get("rt_cd","0")) != "0":
+                raise KisApiError("KIS rejected read request")
+            return result
         except KisApiError as error:
             text = str(error)
-            if "EGW00201" not in text or attempt >= retries:
+            transient = isinstance(error, KisTransientError)
+            if attempt >= retries or not (transient or "EGW00201" in text):
                 raise
-            wait = 1.2 + attempt * 0.8
-            print(f"KIS rate limit, retrying in {wait:.1f}s")
+            if transient and error.stage == "token":
+                wait = 65
+            elif "EGW00201" in text:
+                wait = 1.2 + attempt * 0.8
+            else:
+                wait = min(30, 2 ** (attempt + 1))
+            stage = error.stage if transient else "quote"
+            print(f"KIS {stage} retry {attempt+1}/{retries} in {wait:.1f}s", flush=True)
             time.sleep(wait)
 
 

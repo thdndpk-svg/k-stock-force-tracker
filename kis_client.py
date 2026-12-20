@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import time
+import http.client
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,6 +18,14 @@ TOKEN_CACHE = APP_DIR / ".kis_token_cache.json"
 
 class KisApiError(RuntimeError):
     pass
+
+
+class KisTransientError(KisApiError):
+    """Only retry transport failures and explicitly retryable gateway responses."""
+
+    def __init__(self, stage: str, reason: str):
+        self.stage = stage
+        super().__init__(f"KIS {stage}: {reason}")
 
 
 class KisClient:
@@ -56,7 +66,7 @@ class KisClient:
         token = self._post_json(url, payload, headers={"content-type": "application/json; charset=utf-8"})
         access_token = str(token.get("access_token") or "")
         if not access_token:
-            raise KisApiError(f"KIS token response has no access_token: {token}")
+            raise KisApiError("KIS token response missing access_token")
         self.access_token = access_token
         self._save_token(access_token, int(token.get("expires_in") or 86400))
         return access_token
@@ -89,12 +99,30 @@ class KisClient:
 
     @staticmethod
     def _open_json(request: urllib.request.Request) -> dict[str, Any]:
+        stage = "token" if request.full_url.endswith("/oauth2/tokenP") else "quote"
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                return json.loads(response.read().decode("utf-8"))
+                data = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as error:
-            body = error.read().decode("utf-8", errors="replace")
-            raise KisApiError(f"KIS HTTP {error.code}: {body}") from error
+            body = error.read(8192).decode("utf-8", errors="replace")
+            for code in ("EGW00133", "EGW00201"):
+                if code in body:
+                    raise KisTransientError(stage, code) from None
+            if error.code in (408, 429, 500, 502, 503, 504):
+                raise KisTransientError(stage, f"HTTP {error.code}") from None
+            raise KisApiError(f"KIS {stage} HTTP {error.code}") from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead,
+                json.JSONDecodeError, UnicodeDecodeError) as error:
+            cause = getattr(error, "reason", error)
+            if isinstance(cause, ssl.SSLCertVerificationError):
+                raise KisApiError("KIS certificate verification failed") from None
+            raise KisTransientError(stage, type(cause).__name__) from None
+        if not isinstance(data, dict):
+            raise KisTransientError(stage, "invalid response")
+        code = data.get("error_code") or data.get("msg_cd")
+        if code in ("EGW00133", "EGW00201"):
+            raise KisTransientError(stage, code)
+        return data
 
     def inquire_price(self, code: str, market_div_code: str = "J") -> dict[str, Any]:
         return self._get(

@@ -16,6 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 18
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -35,19 +36,26 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Test mobile recovery
+        run: python3 -m unittest discover -s tests -p 'test_kis_recovery.py'
+
       - name: Check secrets
         run: |
           test -n "$KIS_APP_KEY"
           test -n "$KIS_APP_SECRET"
 
       - name: Fetch KIS supply and volume candidates
+        env:
+          KIS_REQUIRE_MOBILE_DATA: '1'
         run: python3 stock_force_tracker.py fetch-kis-supply --delay 1.2 --retries 5
 
       - name: Fetch global signals
         run: python3 -c "from global_signals import fetch_global_signals; fetch_global_signals()"
 
       - name: Build mobile data
-        run: python3 mobile_export.py
+        run: |
+          python3 mobile_export.py
+          python3 verify_mobile_refresh.py
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
@@ -60,3 +68,6 @@ jobs:
         uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
+
+      - name: Check published data against the new build
+        run: python3 verify_mobile_refresh.py --published
