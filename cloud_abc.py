@@ -5,6 +5,7 @@ from statistics import correlation, StatisticsError, fmean, pstdev
 from math import log
 import asyncio
 import abc_overseas as overseas
+from abc_perps import Perps
 import json
 import os
 import time
@@ -111,6 +112,7 @@ class Engine:
         self.begin,self.end=begin,end
         self.latest={}
         self.us=overseas.Context()
+        self.perps=Perps()
         self.series={s:deque(maxlen=121) for s,*_ in PAIRS}
         self.last=None
         self.cool={}
@@ -203,6 +205,12 @@ class Engine:
             if reason.endswith("선물↑"):
                 self.count["X"]+=1
                 self.open.append(dict(kind="X",code=b,signal=now,done=set()))
+            if reason:
+                trending=self.perps.trend(time.time())
+                if trending:
+                    self.count["P"]+=1
+                    self.open.append(dict(kind="P",code=b,signal=now,done=set()))
+                    reason=reason.removesuffix(" · 미국 반응")+" · "+"/".join(trending)+" 무기한↑"
             self.recent.append((now,s,"+".join(k),NAMES[a],NAMES[b],reason))
         self.recent=self.recent[-12:]
         self.signal_times={k:v for k,v in self.signal_times.items() if now-k[0]<=10}
@@ -241,7 +249,7 @@ class Engine:
         metrics={}
         sectors={}
         sector_for={code:s for s,a,b in PAIRS for code in (a,b)}
-        for k in "ABCX":
+        for k in "ABCXP":
             for m in MINS:
                 values=sorted(self.results[k+str(m)])
                 for _,code,_,gross in values:
@@ -264,7 +272,7 @@ class Engine:
                 metrics[k+str(m)]=dict(total=self.count[k],done=len(values),
                     hits=sum(x[-1]>0 for x in values),wins=sum(x[-1]>COST for x in values),
                     net=sum(x[-1]-COST for x in values),trades=trades,balance=balance,high=high,low=low,dd=dd)
-        return dict(overseas=self.us.status(self.last or 0,NAMES),mobile_check=dict(status=self.monitor_status,samples=list(self.display_samples)),chart=self.chart(),metrics=metrics,sectors=sectors,received=self.received,seconds=self.seconds,ready=self.ready,
+        return dict(perps=self.perps.status(time.time()),overseas=self.us.status(self.last or 0,NAMES),mobile_check=dict(status=self.monitor_status,samples=list(self.display_samples)),chart=self.chart(),metrics=metrics,sectors=sectors,received=self.received,seconds=self.seconds,ready=self.ready,
                     reconnects=self.reconnects,last_tick=self.last_tick,
                     recent=list(self.recent))
 
@@ -290,6 +298,7 @@ def combine(parts):
     for p in parts:
         for k in ("seconds","ready","received","reconnects"): out[k]+=p[k]
         out["last_tick"]=max(out["last_tick"],p["last_tick"])
+        out["perps"]=p.get("perps","")
         out["overseas"]=p.get("overseas","")
         out["recent"]=(out["recent"]+p["recent"])[-12:]
         for sector,rows in p.get("sectors",{}).items():
@@ -487,6 +496,7 @@ async def session(day,part):
     if time.time()>=end: return
     await asyncio.sleep(max(0,start-15-time.time()))
     e=Engine(start,end)
+    public=asyncio.create_task(e.perps.run(end))
     context=asyncio.create_task(overseas.refresh(e.us,day,end))
     market=asyncio.create_task(futures_reader(e,day)) if separate() else None
     reader=asyncio.create_task(reconnect(e,day))
@@ -524,7 +534,7 @@ async def session(day,part):
             writer=asyncio.create_task(save(snapshot()))
             next_save=now+45
         await asyncio.sleep(max(.01,now+1.01-time.time()))
-    tasks=[reader,context]+([sender] if sender else [])
+    tasks=[reader,context,public]+([sender] if sender else [])
     if market: tasks.append(market)
     if watcher: tasks.append(watcher)
     if notifier: tasks.append(notifier)

@@ -216,9 +216,13 @@ header{top:54px}
 <section style="background:#102538;border:1px solid #2d5369;border-radius:12px;padding:14px;margin:12px 0;line-height:1.65">
 <b style="color:#60e2ca">미국 반응주 × 실시간 선물</b>
 <div id="overq">국내 장중 수집 대기</div>
-<strong id="overstats"></strong>
+<div style="background:#0b1929;padding:10px;border-radius:9px;margin:8px 0">
+<b style="color:#60e2ca">Trade[XYZ] · 무기한선물</b>
+<div id="perpsq">XYZ100 · SP500 국내 장중 연동 대기</div>
+<div id="perpstats"></div><small>최우선 매수·매도 호가의 중간값 기준</small></div>
+<div id="overstats"></div>
 <details><summary>후발주 알림 기준</summary>
-<small>ABC 18종목 중 미국 주식·지수 상승 후 장중 반응 상위 12위 이내, 이후 검증 5건 이상에서 평균 상승 및 시장 상회. 전일 종가와 60초 전 가격 이하인 A·C 후발주에 ‘미국 반응’을 표시합니다. 나스닥100(NQ) 또는 S&amp;P500(ES) 선물이 60초간 0.05% 이상 상승하면 ‘선물↑’로 표시하고 동시 충족 성과에 포함합니다. 선물 지연 3초 초과 시 미국 반응만 표시합니다. A·C 동시 포착은 한 건으로 정산하며 별도 실주문은 없습니다.</small></details>
+<small>ABC 18종목 중 미국 주식·지수 상승 후 장중 반응 상위 12위 이내, 이후 검증 5건 이상에서 평균 상승 및 시장 상회. 전일 종가와 60초 전 가격 이하인 A·C 후발주에 ‘미국 반응’을 표시합니다. 나스닥100(NQ) 또는 S&amp;P500(ES) 선물이 60초간 0.05% 이상 상승하면 ‘선물↑’로 표시하고 동시 충족 성과에 포함합니다. Hyperliquid의 XYZ100과 SP500 무기한선물도 같은 상승 기준으로 ‘무기한↑’를 표시합니다. CME NQ·ES와 다른 상품이며 성과는 별도 집계합니다. 한 신호가 두 조건을 모두 충족할 수 있습니다. 각 시세가 3초 넘게 지연되면 해당 표시를 중단합니다. A·C 동시 포착은 한 건으로 정산하며 별도 실주문은 없습니다.</small></details>
 </section><div id="strategies"></div><div class="notice" id="leadq"></div></div>
 </div>
 <div class="box" id="wallq"><div class="flex"><h3>업종별 종목 비교</h3><small id="wallnote"></small></div><div class="matrix" id="tiles"></div></div>
@@ -793,6 +797,7 @@ function updateQ(){
  $('livebar').style.color=ok?colors[0]:colors[2];
  $('livestatus').textContent=ok?'● 실시간 · 체결 '+tm(f.tick)+' · 중계 '+Math.max(0,lastRx-f.sent)+'ms':'실시간 대기 또는 지연 · 저장된 집계 표시';
  $('overq').textContent=ok&&f.overseas?'● '+f.overseas:d?.today?.overseas?'저장 시점 · '+d.today.overseas:'국내 장중 수집 대기';
+ $('perpsq').textContent=ok&&f.perps?'● '+f.perps:d?.today?.perps?'저장 시점 · '+d.today.perps:'XYZ100 · SP500 국내 장중 연동 대기';
  const recent=ok?f.recent.filter(r=>Date.now()-r[0]*1000<=10000):[];
  $('livealert').textContent=recent.length?recent.map(([t,s,k,a,b,x])=>(x?'★ '+x+' · ':'')+tm(t)+' '+k+' '+s+' '+a+' → '+b).join('  /  '):ok?'최근 10초 신규 신호 없음':'';
  if(ok&&!wasLive){liveMode=true;replay=0}
@@ -863,9 +868,11 @@ function performance(){
  '<div class="flex"><small>기초 '+(valid||!d?wonQ(start):'—')+'</small><span>정산 잔고 '+(valid?wonQ(end):'—')+'</span></div>';
  return '<div class="strat"><div class="flex"><strong style="color:'+colors[i]+'">'+k+'　'+['선행·후행','평균회귀','결합'][i]+'</strong><strong>적중 '+rate(h,n)+'</strong></div><div class="bar"><i style="background:'+colors[i]+';width:'+(n?100*h/n:0)+'%"></i></div>'+money+'<div class="flex"><span>평균 순수익 '+pc(net/n)+'</span><span>계좌 '+pc(tr?b-1:NaN)+'</span></div><small>계좌 '+(d?tr+'건':'—')+' · 신호 정산 '+(d?n+' / '+total:'—')+'　순수익 비율 '+rate(w,n)+'　낙폭 '+pc(tr?dd:NaN)+'</small></div>';
  }).join('');
- const xs=days.map(v=>v.metrics['X'+minute]).filter(Boolean);
+ for(const [key,id,title] of [['P','perpstats','무기한'],['X','overstats','CME']]){
+ const xs=days.map(v=>v.metrics[key+minute]).filter(Boolean);
  const sumX=k=>xs.reduce((n,v)=>n+v[k],0),doneX=sumX('done');
- $('overstats').textContent=(all?'누적':'당일')+' '+minute+'분 · 동시 충족 '+sumX('total')+'건 · 정산 '+doneX+'건'+(doneX?' · 적중 '+rate(sumX('hits'),doneX)+' · 평균 순수익 '+pc(sumX('net')/doneX):'');
+ $(id).textContent=title+' · '+(all?'누적':'당일')+' '+minute+'분 · 동시 충족 '+sumX('total')+'건 · 정산 '+doneX+'건'+(doneX?' · 적중 '+rate(sumX('hits'),doneX)+' · 평균 순수익 '+pc(sumX('net')/doneX):'');
+ }
  $('leadq').textContent=(all?'누적':'당일')+' · '+minute+'분 기준 · 왕복 비용 0.30% 적용'+' · 전액 재투자 환산'+(gap?' · 누락된 날 제외':d&&!d.closed?' · 장중 잠정':'');
  $('sectorlabel').textContent=minute+'분 · 적중 / 정산';
  $('hitq').innerHTML=[['업종',...ks],...names.map(n=>[n,...ks.map(k=>{

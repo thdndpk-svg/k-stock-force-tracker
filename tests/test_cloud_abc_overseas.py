@@ -78,3 +78,46 @@ class OverseasTest(unittest.TestCase):
         self.assertEqual(len(target),1)
         self.assertEqual(target[0][2:],[ 'A+C','삼성전자','SK하이닉스'])
         self.assertIn('마이크론 · NQ 선물↑',target[0][1])
+
+def book(feed,t,mid,spread=1,delay=0,coin='xyz:XYZ100'):
+    levels=[[{'px':str(mid-spread/2)}],[{'px':str(mid+spread/2)}]]
+    feed.ingest(dict(channel='l2Book',data=dict(coin=coin,time=t*1000,levels=levels)),t+delay)
+
+class PerpTest(unittest.TestCase):
+    def test_quote_safety(self):
+        p=c.Perps()
+        for i in range(61):book(p,T+i,20000 if i<60 else 20010)
+        self.assertEqual(p.trend(T+60),['XYZ100'])
+        self.assertFalse(p.trend(T+64))
+        book(p,T+61,21000,spread=100)
+        self.assertFalse(p.trend(T+61))
+        book(p,T+62,22000,delay=900)
+        self.assertFalse(p.trend(T+62))
+        self.assertFalse(p.series['xyz:XYZ100'])
+
+    def test_break_in_feed(self):
+        p=c.Perps()
+        book(p,T,6000,coin='xyz:SP500')
+        book(p,T+60,6100,coin='xyz:SP500')
+        self.assertFalse(p.trend(T+60))
+
+    @patch('cloud_abc.time.time',return_value=T)
+    def test_separate_perp_settlement(self,clock):
+        e=c.Engine(T-130,T+700)
+        e.us.active={'000660':['마이크론']}
+        for t in range(T-120,T+1):
+            book(e.perps,t,20000 if t<T else 20015)
+            for code in ('005930','000660'):e.trade(code,t,10000,t,t,True)
+            with patch('cloud_abc.classify',return_value=[('A',0),('C',0)] if t==T else []):e.sample(t)
+        self.assertEqual(e.recent[-1][-1],'마이크론 · XYZ100 무기한↑')
+        self.assertEqual(e.count['P'],1)
+        self.assertEqual(e.count['X'],0)
+        e.trade('000660',T+1,10000,T+1,T+1)
+        e.trade('000660',T+61,10100,T+61,T+61)
+        self.assertEqual(c.combine([e.result()])['metrics']['P1']['hits'],1)
+        if importlib.util.find_spec('cryptography'):
+            import abc_stream
+            relay=abc_stream.Relay('test',DAY,list(c.NAMES))
+            relay.sample(e,T)
+            self.assertEqual(relay.outbox.qsize(),1)
+            self.assertIn('XYZ100 무기한↑',relay.outbox.get_nowait()[1]['msg'])
