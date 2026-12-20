@@ -2,7 +2,7 @@ name: ABC20 KRX paper
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/abc20.yml', 'cloud_abc.py']
+    paths: ['.github/workflows/abc20.yml', 'cloud_abc.py', 'abc_stream.py', 'abc_relay.json']
   workflow_dispatch:
     inputs:
       mode:
@@ -43,6 +43,8 @@ jobs:
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
           KIS_VIRTUAL: ${{ secrets.KIS_VIRTUAL || 'true' }}
         run: python3 cloud_abc.py probe
+      - if: (github.event_name == 'push' || inputs.mode == 'probe') && hashFiles('abc_relay.json') != ''
+        run: python3 -c "import asyncio, abc_stream; asyncio.run(abc_stream.probe())"
   am:
     needs: plan
     if: needs.plan.outputs.day != '' && (github.event_name == 'schedule' || inputs.mode == 'session')
@@ -55,6 +57,9 @@ jobs:
         with:
           persist-credentials: false
       - run: "python3 -m pip install --only-binary=:all: websockets==16.0"
+      - if: hashFiles('abc_relay.json') != ''
+        run: "python3 -m pip install --only-binary=:all: 'cryptography>=46'"
+        continue-on-error: true
       - name: KRX morning
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
@@ -75,6 +80,9 @@ jobs:
         with:
           persist-credentials: false
       - run: "python3 -m pip install --only-binary=:all: websockets==16.0"
+      - if: hashFiles('abc_relay.json') != ''
+        run: "python3 -m pip install --only-binary=:all: 'cryptography>=46'"
+        continue-on-error: true
       - name: KRX afternoon
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}

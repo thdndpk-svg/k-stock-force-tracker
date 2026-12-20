@@ -85,3 +85,29 @@ class CloudTest(unittest.TestCase):
         self.assertNotIn('chart',book[c.DAYS[0]])
         self.assertIn('chart',book[c.DAYS[1]])
         self.assertNotIn('chart',book[c.DAYS[1]]['parts']['am']['data'])
+
+    def test_relay_config_rejects_secrets(self):
+        import abc_stream
+        from pathlib import Path
+        import json
+        with patch.object(Path,'exists',return_value=True), patch.object(Path,'read_text',return_value=json.dumps({'ref':'a'*20,'publishable':'sb_secret_testonly'})):
+            with self.assertRaises(ValueError): abc_stream.endpoint()
+
+    def test_latest_frame_only(self):
+        import abc_stream,json,importlib.util
+        if not importlib.util.find_spec('cryptography'): self.skipTest('relay dependency absent')
+        e=c.Engine(0,220)
+        r=abc_stream.Relay('test',c.DAYS[0],list(c.NAMES))
+        for t in (1,2):
+            e.trade('005930',t,10000+t*100,t,t)
+            r.sample(e,t)
+        self.assertEqual(r.queue.qsize(),1)
+        packet=r.queue.get_nowait()
+        frame=json.loads(packet['msg'])
+        self.assertEqual(frame['sec'],2)
+        self.assertAlmostEqual(frame['changes'][0],100/101,places=4)
+        self.assertIsNone(frame['changes'][1])
+        self.assertEqual(set(r.config),{'url','verify'})
+        self.assertNotIn('10200',str(frame['changes']))
+        r.sample(e,6)
+        self.assertIsNone(json.loads(r.queue.get_nowait()['msg'])['changes'][0])

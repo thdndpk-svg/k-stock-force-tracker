@@ -282,6 +282,7 @@ def book_update(book,day,part,result,closed,now):
         old.pop("chart",None)
     d=book.setdefault(day,{"parts":{}})
     result=dict(result)
+    d["relay"]=result.pop("relay",None)
     d["chart"]=result.pop("chart",{})
     d["parts"][part]={"data":result,"closed":closed}
     d["today"]=combine([d["parts"][k]["data"] for k in ("am","pm") if k in d["parts"]])
@@ -363,20 +364,43 @@ async def session(day,part):
     await asyncio.sleep(max(0,start-15-time.time()))
     e=Engine(start,end)
     reader=asyncio.create_task(reconnect(e,day))
-    next_save=start+45
+    relay=sender=writer=None
+    try:
+        import abc_stream
+        url=abc_stream.endpoint()
+        if url:
+            relay=abc_stream.Relay(url,day,list(NAMES))
+            sender=asyncio.create_task(relay.run())
+    except Exception as exc:
+        print("Relay disabled",type(exc).__name__)
+
+    def snapshot():
+        data=e.result()
+        if relay: data["relay"]=relay.config
+        return data
+
+    async def save(data):
+        try: await asyncio.to_thread(publish,day,part,data,False)
+        except Exception as err: print("Snapshot unavailable",type(err).__name__)
+
+    next_save=start if relay else start+45
     while time.time()<end:
         now=int(time.time())
-        if now>=start:
+        if now>=start and now!=e.last:
             e.sample(now)
-        if now>=next_save:
+            if relay:
+                try: relay.sample(e,now)
+                except Exception as exc: print("Frame dropped",type(exc).__name__)
+        if now>=next_save and (not writer or writer.done()):
             print("seconds / eligible / ticks",e.seconds,e.ready,e.received,flush=True)
-            try: await asyncio.to_thread(publish,day,part,e.result(),False)
-            except Exception as err: print("Snapshot unavailable",type(err).__name__)
+            writer=asyncio.create_task(save(snapshot()))
             next_save=now+45
         await asyncio.sleep(max(.01,now+1.01-time.time()))
-    reader.cancel()
-    await asyncio.gather(reader,return_exceptions=True)
-    result=e.result()
+    tasks=[reader]+([sender] if sender else [])
+    for task in tasks: task.cancel()
+    await asyncio.gather(*tasks,return_exceptions=True)
+    if writer: await writer
+    result=snapshot()
     for attempt in range(3):
         try:
             await asyncio.to_thread(publish,day,part,result,True)

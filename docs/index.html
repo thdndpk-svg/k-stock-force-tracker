@@ -188,6 +188,7 @@ header{top:54px}
 <div class="flex"><div><div class="eyebrow">KRX &nbsp; / &nbsp; PAPER TRADING</div><h2>선행·후행 모니터</h2></div>
 <div class="tools"><select id="qday" aria-label="거래일"><option>첫 거래일 대기</option></select><select id="qscope" aria-label="성과 기간"><option value="day">당일</option><option value="all">선택일까지 누적</option></select><button id="reloadq">↻ 갱신</button></div></div>
 <div class="notice" id="healthq" role="status">수집 상태 확인 중</div>
+<div id="livebar" hidden style="padding:12px;background:#112838;border-radius:10px;margin-top:10px"><div class="flex"><b id="livestatus"></b><button id="livechoice">실시간 보기</button></div><div id="livealert" aria-live="polite"></div><small>중계 시간은 서버 전송부터 기기 수신까지의 추정치입니다. 성과와 아래 체결 건수는 저장 시점 기준입니다.</small></div>
 <div class="box vitals" id="vital"></div>
 <div class="split">
 <div class="box">
@@ -206,7 +207,7 @@ header{top:54px}
 <div class="split lower">
 <div class="box"><div class="flex"><h3>최근 포착 신호</h3><small>선택일 · 최근 8건</small></div><div id="logq"></div></div>
 <div class="box"><div class="flex"><h3>업종별 적중률</h3><small id="sectorlabel"></small></div><div id="hitq"></div></div></div>
-<details class="box"><summary>수집 주기와 검증 기준 보기</summary><p class="dim">12월 21일 ~ 1월 20일 · 9개 업종 18개 고정 종목 · 실제 주문 없음. 체결을 1초 단위로 분석하고 차트는 5초 간격의 변동률을 표시합니다. 차트 기준점은 구간 내 첫 동시 관측값입니다. 당일 최신 15분만 보관하며 빈 구간은 연결하지 않습니다. 약 45초마다 요약을 게시하고 화면은 20초마다 확인합니다. GitHub 지연이 생길 수 있습니다.</p>
+<details class="box"><summary>수집 주기와 검증 기준 보기</summary><p class="dim">12월 21일 ~ 1월 20일 · 9개 업종 18개 고정 종목 · 실제 주문 없음. 체결을 1초 단위로 분석하고 차트는 5초 간격의 변동률을 표시합니다. 차트 기준점은 구간 내 첫 동시 관측값입니다. 당일 최신 15분만 보관하며 빈 구간은 연결하지 않습니다. 실시간 연결 시에는 1초 간격으로 변동률과 신규 신호를 수신합니다. 지연되면 저장된 차트로 복귀합니다. 약 45초마다 요약을 게시하고 화면은 20초마다 확인합니다. GitHub 지연이 생길 수 있습니다.</p>
 <p class="dim">A는 4초 선행 상관과 상승 조건, B는 상대가격 이탈과 평균회귀 속도, C는 두 조건의 결합입니다. 4초는 검증 가정입니다. 진단값은 최근 121초 표본을 사용합니다. Z는 두 번째 종목의 첫 번째 종목 대비 로그 가격비 이탈 정도입니다. 장중 11시 15분 수집 작업 전환 때 공백이 생길 수 있습니다.</p>
 <p class="dim">신호 다음 초부터 5초 이내 첫 체결과 각 목표 시각부터 15초 이내 첫 체결을 비교합니다. 적중률은 정산 중 상승 비율입니다. 순수익률은 왕복 0.30% 비용을 가정하며 모의 계좌는 겹치지 않은 거래만 재투자합니다. 낙폭은 청산 잔고 기준입니다. 미정산에는 체결 누락도 포함됩니다.</p></details>
 </section>
@@ -689,7 +690,72 @@ const mock=Object.fromEntries(names.map((n,j)=>{
  }
  return [n,{points:arr}];
 }));
+let sock=null,identity='',nextTry=0,beat=0,lastRx=0,packet=null,liveRows=[],liveMode=false,wasLive=false;
+const bytesQ=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
+const activeQ=()=>!document.hidden&&document.body.classList.contains('desk');
+const freshQ=()=>packet&&sock?.readyState===1&&Date.now()-packet.sent<3500&&Date.now()-packet.tick*1000<5000&&Date.now()>=packet.sent-1000;
+function disconnectQ(){
+ const prev=sock;sock=null;
+ if(prev)prev.close();
+ packet=null;liveRows=[];clearInterval(beat);
+}
+function linkQ(){
+ const d=current(),c=d?.relay;
+ const id=activeQ()&&c&&!d.closed&&d===book[latest()]&&Math.abs(Date.now()/1000-d.published)<300?c.verify:'';
+ if(id!==identity){disconnectQ();identity=id;nextTry=0}
+ if(!id||sock||Date.now()<nextTry)return;
+ nextTry=Date.now()+5000;
+ if(!/^wss:\/\/[a-z0-9]{20}\.supabase\.co\/realtime\/v1\/websocket\?apikey=sb_publishable_[\w-]+&vsn=1\.0\.0$/.test(c.url))return;
+ const ws=sock=new WebSocket(c.url),topic='realtime:abc20-v1';
+ const key=crypto.subtle.importKey('spki',bytesQ(id),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+ lastRx=Date.now();
+ ws.onopen=()=>{
+ if(ws!==sock)return ws.close();
+ ws.send(JSON.stringify({topic,event:'phx_join',ref:'1',payload:{config:{broadcast:{ack:false,self:false},presence:{enabled:false},postgres_changes:[],private:false}}}));
+ beat=setInterval(()=>{if(ws.readyState===1)ws.send(JSON.stringify({topic:'phoenix',event:'heartbeat',ref:'h',payload:{}}))},20000);
+ };
+ ws.onclose=()=>{if(sock===ws){disconnectQ();nextTry=Date.now()+4000}};
+ ws.onmessage=async ev=>{
+ if(ws!==sock||typeof ev.data!=='string'||ev.data.length>12000)return;
+ try{
+ const r=JSON.parse(ev.data);
+ if(r.event==='phx_error'||r.event==='phx_close'||r.payload?.status==='error')return ws.close();
+ if(r.topic!==topic||r.event!=='broadcast'||r.payload.event!=='frame')return;
+ const {msg,sig}=r.payload.payload;
+ if(!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},await key,bytesQ(sig),new TextEncoder().encode(msg)))return;
+ const f=JSON.parse(msg);
+ if(ws!==sock||f.day!==$('qday').value||f.sec<=(packet?.sec||0)||Math.abs(Date.now()-f.sent)>3500||f.changes.length!==18)return;
+ lastRx=Date.now();packet=f;
+ liveRows.push(f);liveRows=liveRows.filter(v=>f.sec-v.sec<=900);
+ updateQ();if(liveMode&&!replay){draw();tiles()}
+ }catch{}
+ };
+}
+function updateQ(){
+ linkQ();
+ if(sock&&Date.now()-lastRx>13000){disconnectQ();nextTry=Date.now()+2000}
+ const d=current(),ok=!!freshQ(),f=packet;
+ $('livebar').hidden=!d?.relay||d.closed||d!==book[latest()];
+ $('livebar').style.color=ok?colors[0]:colors[2];
+ $('livestatus').textContent=ok?'● 실시간 · 체결 '+tm(f.tick)+' · 중계 '+Math.max(0,lastRx-f.sent)+'ms':'실시간 대기 또는 지연 · 저장된 집계 표시';
+ const recent=ok?f.recent.filter(r=>Date.now()-r[0]*1000<=10000):[];
+ $('livealert').textContent=recent.length?recent.map(([t,s,k,a,b])=>tm(t)+' '+k+' '+s+' '+a+' → '+b).join('  /  '):ok?'최근 10초 신규 신호 없음':'';
+ if(ok&&!wasLive){liveMode=true;replay=0}
+ if(!ok)liveMode=false;
+ $('livechoice').hidden=!ok;$('livechoice').textContent=liveMode?'집계 차트 보기':'실시간 보기';
+ if(wasLive!==ok){wasLive=ok;draw();tiles()}
+}
+$('livechoice').onclick=()=>{replay=0;liveMode=!liveMode;hover=null;updateQ();draw();tiles()};
+function liveSeries(n){
+ const i=names.indexOf(n)*2;
+ const data=liveRows.filter(a=>packet.sec-a.sec<=range*60);
+ const start=data.findIndex(a=>a.changes[i]!=null&&a.changes[i+1]!=null);
+ if(start<0)return [];
+ const base=data[start].changes;
+ return data.slice(start).map(a=>[a.sec,...[i,i+1].map(k=>a.changes[k]==null?null:(a.changes[k]-base[k])/(100+base[k]))]);
+}
 function view(n){
+ if(liveMode&&!replay&&freshQ())return liveSeries(n);
  const d=current(),sample=!d&&demo,raw=(sample?mock[n]:d?.chart?.[n])?.points||[];
  const end=sample?181+frame:replay?Math.min(replay,raw.length):raw.length,rows=raw.slice(Math.max(0,end-1-range*12),end);
  const base=rows.find(r=>r[1]!=null&&r[2]!=null);
@@ -702,7 +768,7 @@ function controls(id,list,active,fn){
 function health(){
  const d=current(),t=Date.now()/1000;
  $('kst').textContent=tm(t)+' KST';
- const state=!d?'첫 집계 대기 · 12월 21일 시작':d.closed?'집계 종료':t-d.today.last_tick>150?'체결 지연 또는 중단':'체결 수집 중';
+ const state=!d?'첫 집계 대기 · 12월 21일 시작':d.closed?'집계 종료':t-d.today.last_tick>150?'체결 지연 또는 중단':'최근 집계 수신';
  $('healthq').innerHTML='<b>● '+state+'</b>　'+(d?'체결 '+tm(d.today.last_tick)+' · 게시 '+tm(d.published)+' KST · 재연결 '+d.today.reconnects+'회':'9개 업종 · 18종목 · 모의 전용')+(err?' · '+err:'');
 }
 function performance(){
@@ -735,12 +801,12 @@ function spark(rows){
  return '<svg viewBox="0 0 140 50" preserveAspectRatio="none">'+[1,2].map(k=>{
  let path='',prev;
  rows.forEach(([t,...vals],i)=>{const v=vals[k-1];if(v==null){prev=null;return}
- path+=(prev!=null&&t-prev===5?'L':'M')+(140*i/Math.max(1,rows.length-1)).toFixed(1)+' '+(3+44*(hi-v)/(hi-lo)).toFixed(1);prev=t});
+ path+=(prev!=null&&t-prev===(liveMode?1:5)?'L':'M')+(140*i/Math.max(1,rows.length-1)).toFixed(1)+' '+(3+44*(hi-v)/(hi-lo)).toFixed(1);prev=t});
  return '<path d="'+path+'" fill="none" stroke="'+colors[k-1]+'" stroke-width="1.6"/>';
  }).join('')+'</svg>';
 }
 function tiles(){
- $('wallnote').textContent=(!current()?'모의 예시 · ':replay?'기록 재생 · ':'')+range+'분 · 카드 선택 시 차트 전환';
+ $('wallnote').textContent=(liveMode?'실시간 · ':!current()?'모의 예시 · ':replay?'기록 재생 · ':'')+range+'분 · 카드 선택 시 차트 전환';
  for(const [j,n] of names.entries()){
  const b=$('tiles').children[j],rows=view(n),r=rows.at(-1),gap=r&&r[1]!=null&&r[2]!=null?Math.abs(r[1]-r[2])*100:null;
  b.setAttribute('aria-pressed',n===sector);
@@ -765,7 +831,7 @@ function draw(){
  for(let j=0;j<=3;j++){const i=Math.round((r.length-1)*j/3);ctx.textAlign=j===0?'left':'center';ctx.fillStyle='#91a6bf';ctx.fillText(label(i),x(i),h-4)}
  for(let k=1;k<=2;k++){
  ctx.beginPath();ctx.strokeStyle=colors[k-1];ctx.lineWidth=1.9;
- r.forEach((a,i)=>{if(a[k]!=null){if(i&&r[i-1][k]!=null&&a[0]-r[i-1][0]===5)ctx.lineTo(x(i),y(a[k]));else ctx.moveTo(x(i),y(a[k]))}});
+ r.forEach((a,i)=>{if(a[k]!=null){if(i&&r[i-1][k]!=null&&a[0]-r[i-1][0]===(liveMode?1:5))ctx.lineTo(x(i),y(a[k]));else ctx.moveTo(x(i),y(a[k]))}});
  ctx.stroke();
  }
  }else{ctx.fillStyle='#aabbd1';ctx.textAlign='center';ctx.fillText(d?.chart?'동시 체결 표본 대기':'지난 거래일은 성과만 보관합니다',w/2,h/2-10)}
@@ -775,13 +841,13 @@ function draw(){
  for(let k=1;k<=2;k++)if(a[k]!=null){ctx.fillStyle=colors[k-1];ctx.beginPath();ctx.arc(x(i),y(a[k]),3.5,0,7);ctx.fill()}
  }
  $('legendq').innerHTML=pairs[sector].map((n,j)=>'<span style="color:'+colors[j]+'">'+(j?'② ':'① ')+n+'　'+pc(a?.[j+1])+'</span>').join('');
- $('readq').textContent=(a?label(i)+' · ':'')+(d?'5초 표본 · 최근 표본 '+(q?.samples??0)+'/121':'예시 곡선 · 실제 성과에 포함되지 않음');
+ $('readq').textContent=(a?label(i)+' · ':'')+(liveMode?'연결 후 1초 표본 · 집계 시점 분석 표본 '+(q?.samples??0)+'/121':d?'5초 표본 · 최근 표본 '+(q?.samples??0)+'/121':'예시 곡선 · 실제 성과에 포함되지 않음');
  $('modeq').className=d?'dim':'tagline';
- $('modeq').textContent=d?(replay?'기록 재생 중 · 5배속':q?'선택일 관측값 · 구간 시작 대비':'과거 성과 조회'):'모의 예시 · 가상 데이터';
+ $('modeq').textContent=liveMode?'실시간 · 연결 후 첫 동시 관측 대비':d?(replay?'기록 재생 중 · 5배속':q?'선택일 관측값 · 구간 시작 대비':'과거 성과 조회'):'모의 예시 · 가상 데이터';
  $('playq').hidden=!!d&&!(q?.points?.length>2);$('playq').textContent=d?(replay?'최신으로':'▷ 기록 재생'):playing?'Ⅱ 일시정지':'▷ 재생';
  $('statq').innerHTML=[['① → ② 상관',replay?null:q?.ab],['② → ① 상관',replay?null:q?.ba],['상대가격 Z',replay?null:q?.z]].map(([s,v])=>'<div><small>'+s+'</small><b>'+(v??'—')+'</b></div>').join('');
 }
-function renderQ(){health();performance();draw();tiles()}
+function renderQ(){updateQ();health();performance();draw();tiles()}
 async function refreshQ(){
  if(busy||document.hidden||!document.body.classList.contains('desk'))return;
  busy=true;$('reloadq').disabled=true;
@@ -799,7 +865,7 @@ function route(){
  const on=location.hash==='#abc20';
  document.body.classList.toggle('desk',on);
  $('classic').setAttribute('aria-pressed',!on);$('quant').setAttribute('aria-pressed',on);
- window.scrollTo(0,0);if(on){renderQ();refreshQ()}
+ window.scrollTo(0,0);updateQ();if(on){renderQ();refreshQ()}
 }
 $('classic').onclick=()=>location.hash='stocks-home';$('quant').onclick=()=>location.hash='abc20';
 for(const n of names){
@@ -808,12 +874,12 @@ for(const n of names){
 $('sectorq').onchange=e=>{replay=0;sector=e.target.value;hover=null;draw();tiles()};
 controls('ranges',[3,5,15],range,v=>{range=v;draw();tiles()});
 controls('mins',[1,3,5,10],minute,v=>{minute=v;performance()});
-$('playq').onclick=()=>{if(current())replay=replay?0:2;else playing=!playing;draw();tiles()};
+$('playq').onclick=()=>{liveMode=false;if(current())replay=replay?0:2;else playing=!playing;updateQ();draw();tiles()};
 $('reloadq').onclick=refreshQ;$('qday').onchange=()=>{replay=0;renderQ()};$('qscope').onchange=performance;
 $('plotq').onpointermove=e=>{hover=e.offsetX;draw()};$('plotq').onpointerleave=()=>{hover=null;draw()};
 window.addEventListener('resize',draw);window.addEventListener('hashchange',route);
-document.addEventListener('visibilitychange',refreshQ);
-setInterval(()=>{health();if(replay&&!document.hidden&&document.body.classList.contains('desk')&&hover==null){if(++replay>=(current()?.chart?.[sector]?.points?.length||0))replay=0;draw();tiles()}if(!document.hidden&&playing&&!current()&&hover==null&&document.body.classList.contains('desk')){frame=(frame+1)%120;draw();tiles()}},1000);
+document.addEventListener('visibilitychange',()=>{updateQ();refreshQ()});
+setInterval(()=>{updateQ();health();if(replay&&!document.hidden&&document.body.classList.contains('desk')&&hover==null){if(++replay>=(current()?.chart?.[sector]?.points?.length||0))replay=0;draw();tiles()}if(!document.hidden&&playing&&!current()&&hover==null&&document.body.classList.contains('desk')){frame=(frame+1)%120;draw();tiles()}},1000);
 setInterval(refreshQ,20000);health();route();
 })();
 
