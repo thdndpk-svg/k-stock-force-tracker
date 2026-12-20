@@ -86,7 +86,7 @@ Deno.serve(async req=>{
  (x.shown!==null&&(!Number.isSafeInteger(x.shown)||x.shown<x.rx||x.shown-x.rx>60000)))return reply({},400);
  const digest=await hash(x.receipt);
  await db`update abc_push.delivery set phone_ms=${x.rx},shown_ms=${x.shown},ack_at=now(),receipt_hash=null
- where receipt_hash=${digest} and ack_at is null and created>now()-interval '5 minutes'`;
+ where receipt_hash=${digest} and ack_at is null and coalesce(to_timestamp(sent_ms/1000.0),created)>now()-interval '5 minutes'`;
  return reply({ok:true});
  }
  if(x.op==="signal")return await signal(x);
@@ -124,7 +124,13 @@ Deno.serve(async req=>{
  if(x.op==="test"){
  const [d]=await db`update abc_push.device set last_test=now() where id=1 and (last_test is null or last_test<now()-interval '15 seconds') and exists(select 1 from abc_push.settings where owner_hash=${owner}) returning subscription`;
  if(!d)return reply({},429);
- const code=await deliver(d.subscription,{title:"SB STOCK · 시험 알림",body:"A형·C형 후발주 알림이 연결됐어요. 실제 신호가 아닙니다.",tag:"test"});
+ const receipt=crypto.randomUUID(),id="test-"+crypto.randomUUID(),digest=await hash(receipt);
+ await db`insert into abc_push.delivery(event_id,state,receipt_hash,source_kind) values(${id},'pending',${digest},'test')`;
+ const sent=Date.now();
+ let code=0;
+ try{code=await deliver(d.subscription,{receipt,title:"SB STOCK · 시험 알림",body:"A형·C형 후발주 알림이 연결됐어요. 실제 신호가 아닙니다.",tag:"test"});}finally{
+ await db`update abc_push.delivery set state=${String(code)},sent_ms=${sent} where event_id=${id}`;
+ }
  return reply({ok:code>=200&&code<300},code>=200&&code<300?200:502);
  }
  return reply({},400);
