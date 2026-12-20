@@ -25,6 +25,7 @@ from price_normalizer import normalize_history_to_snapshots, price_unit_factor
 from professional_analysis import build_professional_view
 from scoring import ForceTracker
 from lead_lag import PAIR, observe
+from sector_lag import SECTORS, scan, watchlist
 from theme_engine import classify_stock
 
 
@@ -716,6 +717,18 @@ tr.stock-row:hover { background: #f8fafc; }
     <div class="note">실시간 ON 필요 · 당일 연속 63회부터 약 60초 후의 상관관계 측정 · 상관 0.35 이상 및 선행주 0.1% 이상 상승 시 다음 시세로 가상 진입, 그다음 시세로 종료 · 왕복 비용 0.30% 가정 · 주문 없음</div>
     <div id="lagResult" style="white-space:pre-line;line-height:1.9" aria-live="polite">기록 꺼짐</div>
   </details>
+  <details style="background:white;padding:14px;margin-bottom:12px;border-radius:10px">
+    <summary style="cursor:pointer"><b>업종별 대장주 · 후발주 탐색</b>　<span class="note">모의검증 전용</span></summary>
+    <p><label><input type="checkbox" id="scanOn"> 실시간 갱신 때 자동 탐색</label>　
+      <select id="scanFocus" aria-label="집중 업종"><option value="auto">자동 · 최대 9개 업종</option>__SECTORS__</select>
+      <button id="scanReset">관찰 종목 다시 선정</button></p>
+    <div class="note">실시간 ON 필요 · 거래대금 기준으로 최대 18종목 우선 조회 · 집중 모드는 한 업종 최대 6종목<br>
+    연속 63회부터 약 60초 시차를 비교합니다. 상관 0.35 이상이며 동시·역방향보다 각각 0.10 이상 높을 때만 후보로 표시합니다.<br>
+    1순위 대장주가 0.1% 이상 오르고 후발주 상승률이 더 낮으면 다음 시세로 가상 진입, 그다음 시세로 종료합니다. 왕복 비용 0.30% 가정 · 실제 주문 없음</div>
+    <div class="note">대장주 후보 → 후발주 후보 · 종목명 기반 분류 · 시세 누락이나 거래량 정체 시 해당 종목 쌍은 다시 관찰합니다.</div>
+    <p class="note" id="scanStatus" aria-live="polite">기록 꺼짐</p>
+    <div id="scanCards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px"></div>
+  </details>
   <div class="toolbar">
     <div>
       <button id="refresh">분석 새로고침</button>
@@ -1380,21 +1393,57 @@ function setLiveStatus(text) {
   dot.classList.toggle("on", liveRunning);
   status.textContent = `${text} · ${lastDataLabel} · ${new Date().toLocaleTimeString("ko-KR")}`;
 }
+let scanPinned = "", scanVersion = 0, scanBusy = false;
+const scanOn = document.querySelector("#scanOn"), scanFocus = document.querySelector("#scanFocus");
+function resetScan() {
+  scanPinned = "";
+  scanVersion++;
+  document.querySelector("#scanCards").replaceChildren();
+  document.querySelector("#scanStatus").textContent = scanOn.checked ? "실시간 갱신 대기" : "기록 꺼짐";
+}
+scanOn.onchange = scanFocus.onchange = document.querySelector("#scanReset").onclick = resetScan;
+function showScan(report) {
+  if (report.pinned) scanPinned = report.pinned.join(",");
+  document.querySelector("#scanStatus").textContent = report.message;
+  document.querySelector("#scanCards").innerHTML = (report.rows || []).map(r => {
+    const best = r.candidates[0];
+    const title = best ? esc(r.members[best.leader]) + " → " + esc(r.members[best.follower])
+      : r.count < 63 ? "연속 관찰 " + r.count + " / 63회" : "뚜렷한 선행 관계 없음";
+    const pairs = r.candidates.slice(0,3).map((p,i) =>
+      `<div>${i ? esc(r.members[p.leader])+" → "+esc(r.members[p.follower])+" · " : ""}
+      시차 ${p.rho.toFixed(2)} · 동시 ${p.sync.toFixed(2)} · 역방향 ${p.reverse.toFixed(2)}</div>`).join("");
+    const net = r.mean == null ? "결과 대기" : "평균 순수익률 " + (100*r.mean).toFixed(3) + "%";
+    return `<article class="sector-card" style="line-height:1.65">
+      <strong style="color:#0f766e">${esc(r.sector)}</strong>
+      <b>${title}</b>${pairs}
+      <div class="note">관찰 · ${Object.values(r.members).map(esc).join(", ")}</div>
+      <div>신호 ${r.total} · 종료 ${r.done} · 수익 ${r.wins} · 중단 ${r.skips}</div>
+      <strong>${net}</strong></article>`;
+  }).join("");
+}
 async function liveRefresh() {
+  if (scanOn.checked && scanBusy) return;
+  const version = scanVersion;
+  const extra = scanOn.checked ? "&scan=" + encodeURIComponent(scanFocus.value) + "&pinned=" + encodeURIComponent(scanPinned) : "";
   if (!liveRunning) return;
   const lag = document.querySelector("#lagOn").checked;
   const codes = currentItems.slice(0, 18).map(item => item.code).join(",");
+  scanBusy = true;
   setLiveStatus("실시간 갱신 중");
   try {
-    const res = await fetch(`/api/live-refresh?codes=${encodeURIComponent(codes)}&lag=${lag ? 1 : 0}`);
+    const res = await fetch(`/api/live-refresh?codes=${encodeURIComponent(codes)}&lag=${lag ? 1 : 0}${extra}`);
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || "실시간 갱신 실패");
+    if (extra && version === scanVersion && liveRunning) showScan(data.sectorLag || {message:"기록 대기"});
     if (lag && document.querySelector("#lagOn").checked)
       document.querySelector("#lagResult").textContent = data.leadLag || "기록 대기";
     await load();
     setLiveStatus(`실시간 ON ${data.priceRows || 0}종목`);
   } catch (err) {
+    if (extra && version === scanVersion) showScan({message:"갱신 실패 · 다음 시세 대기"});
     setLiveStatus(`실시간 오류: ${err.message}`);
+  } finally {
+    scanBusy = false;
   }
 }
 document.querySelector("#lagOn").onchange = e => {
@@ -1408,6 +1457,7 @@ function startLive() {
   liveTimer = setInterval(liveRefresh, LIVE_INTERVAL_MS);
 }
 function stopLive() {
+  if (scanOn.checked) document.querySelector("#scanStatus").textContent += " · 관찰 중지";
   liveRunning = false;
   if (liveTimer) clearInterval(liveTimer);
   liveTimer = null;
@@ -1577,7 +1627,7 @@ loadKisStatus().catch(err => {
 load();
 </script>
 </body>
-</html>"""
+</html>""".replace("__SECTORS__", "".join(f"<option>{html.escape(s)}</option>" for s in SECTORS))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1770,11 +1820,32 @@ class Handler(BaseHTTPRequestHandler):
                 save_json(DATA_DIR / "kis_raw" / "live_volume_rank.json", volume_payload)
                 volume_rows = market_rows_from_volume_rank(volume_payload)
 
+                mode = query.get("scan", [""])[0]
+                selected = []
+                groups = {}
+                message = "같은 업종의 종목이 부족합니다. KIS 수급 또는 KRX 자료를 갱신해 주세요."
+                if mode in ("auto", *SECTORS):
+                    try:
+                        universe, _ = merged_search_snapshots([], DATA_DIR)
+                        base = [dict(code=x.code, name=x.name, trading_value=x.trading_value, close=x.close, volume=x.volume) for x in universe]
+                        pinned = query.get("pinned", [""])[0].split(",") if query.get("pinned") else []
+                        groups = watchlist(base + existing_rows + volume_rows, "" if mode == "auto" else mode,
+                                           pinned[:18], PAIR if track else ())
+                        selected = [k for members in groups.values() for k in members]
+                        codes = list(dict.fromkeys([*(PAIR if track else ()), *selected, *codes]))[:18]
+                    except Exception as exc:
+                        message = f"관찰 목록 구성 실패 ({type(exc).__name__})"
                 price_rows = []
                 for code in codes:
                     fallback = existing_by_code.get(code, {})
-                    price_payload = with_kis_retry(lambda code=code: client.inquire_price(code))
-                    if track and code in PAIR:
+                    try:
+                        price_payload = with_kis_retry(lambda code=code: client.inquire_price(code))
+                    except KisApiError as error:
+                        if code not in selected or "EGW00201" in str(error):
+                            raise
+                        time.sleep(0.25)
+                        continue
+                    if (track and code in PAIR) or code in selected:
                         raw = price_payload.get("output") or {}
                         try:
                             quotes[code] = (time.time(), float(raw["stck_prpr"]), float(raw["acml_vol"]))
@@ -1800,6 +1871,13 @@ class Handler(BaseHTTPRequestHandler):
                     "priceRows": len(price_rows),
                     "updatedAt": int(time.time()),
                 }
+                if mode:
+                    try:
+                        sample = {k: quotes[k] for k in selected if k in quotes}
+                        report = scan(DATA_DIR / "sector_lag.sqlite3", groups, sample, time.time()) if groups else {"message": message}
+                        payload["sectorLag"] = {**report, "pinned": selected}
+                    except Exception as exc:
+                        payload["sectorLag"] = {"message": f"업종 모의검증 실패 ({type(exc).__name__})"}
                 if track:
                     try:
                         payload["leadLag"] = observe(DATA_DIR / "lead_lag.sqlite3", quotes)
