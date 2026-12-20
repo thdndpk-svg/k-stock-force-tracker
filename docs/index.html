@@ -243,13 +243,13 @@ header{top:54px}
 <details open><summary>모의 매매 내역 · 최근순</summary><div id="budgetTrades"></div></details>
 <details open><summary id="budgetTitle">매수 가능 후보</summary><small id="budgetStamp"></small><div id="budgetList"></div></details>
 
-<details><summary>어떻게 계산하나요?</summary><small>실시간 연결 시 1초 간격으로 갱신합니다. 총손익은 실현손익과 보유 평가손익을 더한 값입니다. 최근 3초 이내 체결이 없으면 보유 평가를 보류합니다. A·B·C별 독립 계좌로 한 번에 한 종목만 보유합니다. 입력한 시작금은 이 기기에만 저장하며 바꾸면 기록된 신호를 처음부터 다시 계산합니다. 기존 18종목과 앱 분석 목록에서 업종별로 고른 추가 후보 최대 9종목을 대상으로 합니다. 추가 후보는 소액 모의검증 전용입니다. 신호 다음 5초 이내의 첫 체결에 왕복 비용 0.30%를 미리 반영해 정수 수량만 매수합니다. 보유시간이 지난 뒤 첫 체결로 정산합니다. 수집 종료 전 보유 시간이 부족한 신호는 건너뛰며 매도 체결이 누락되면 잔액 재사용을 멈춥니다. 호가 잔량·슬리피지·부분 체결은 반영하지 않습니다. 푸시 알림과 아래 기존 수익률 비교는 별도입니다.</small></details>
+<details><summary>어떻게 계산하나요?</summary><small>실시간 연결 시 1초 간격으로 갱신합니다. 총손익은 실현손익과 보유 평가손익을 더한 값입니다. 최근 3초 이내 체결이 없으면 보유 평가를 보류합니다. A·B·C별 독립 계좌로 한 번에 한 종목만 보유합니다. 입력한 시작금은 이 기기에만 저장하며 바꾸면 기록된 신호를 처음부터 다시 계산합니다. 기존 18종목과 앱 분석 목록에서 업종별로 고른 추가 후보 최대 9종목을 대상으로 합니다. 추가 후보는 소액 모의검증 전용입니다. 신호 다음 5초 이내의 첫 체결에 왕복 비용 0.30%를 미리 반영해 정수 수량만 매수합니다. 보유시간이 지난 뒤 첫 체결로 정산합니다. 수집 종료 전 보유 시간이 부족한 신호는 건너뛰며 매도 체결이 누락되면 잔액 재사용을 멈춥니다. 호가 잔량·슬리피지·부분 체결은 반영하지 않습니다. 매매 알림은 10만 원·1분 보유 설정과 일치합니다. 아래 기존 수익률 비교는 별도입니다.</small></details>
 </div>
 
 <details id="timingq" class="notice"><summary id="timelast">이 기기의 A·C 신호 표시 시간 · 첫 측정 대기</summary><div id="timeparts"></div><small>12월 21일 · 앱 상단 신호가 화면에 보일 때만 측정합니다. 직전 1초 표본보다 대장주가 0.1% 이상 오른 첫 체결의 거래소 시각은 초 단위입니다. 두 번째 화면 갱신 직전까지의 추정치이며 기기 시계 차이가 포함됩니다. 기록은 이 브라우저에만 저장됩니다.</small><p id="timelist"></p></details>
 <details class="notice" id="push-settings" style="background:#122338;border:1px solid #27516a;padding:10px 13px;border-radius:10px">
-<summary style="color:#56e7cc;font-weight:700">🔔 잠금 화면 알림 · A형 / C형</summary>
-<p>안드로이드 Chrome 한 기기만 등록할 수 있습니다. 화면이 꺼져 있어도 종목명과 모의 신호가 표시됩니다. 푸시 주소와 구독 키는 비공개 저장하고 알림을 끄면 삭제합니다.</p>
+<summary style="color:#56e7cc;font-weight:700">🔔 포착 A·C형 / 모의매매 A·B·C형</summary>
+<p>안드로이드 Chrome 한 기기만 등록할 수 있습니다. 잠금 화면에도 모의매수·매도 종목과 수량, 매도 순손익과 거래 수익률이 표시됩니다. 매매 알림은 전략별 시작금 10만 원·1분 보유 기준으로 고정됩니다. 앱에서 바꾼 예산과 보유 시간은 이 기기의 모의 계산에만 적용됩니다. 푸시 주소와 구독 키는 비공개 저장하고 알림을 끄면 삭제합니다.</p>
 <div class="tools"><input id="push-pin" type="password" autocomplete="off" aria-label="개인 등록 코드" placeholder="개인 등록 코드 16자리" maxlength="16" style="width:180px"><button id="push-on" type="button">알림 켜기</button><button hidden id="push-test" type="button">시험 알림</button><button hidden id="push-off" type="button">알림 끄기</button></div>
 <p id="push-status" role="status">미등록 · 등록 코드를 다른 사람과 공유하지 마세요.</p></details>
 <script src="./abc-push.js" defer></script>

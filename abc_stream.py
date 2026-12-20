@@ -32,6 +32,7 @@ class Relay:
         self.base={}
         self.queue=asyncio.Queue(1)
         self.outbox=asyncio.Queue(32)
+        self.alerts=None
 
     def sample(self,e,now):
         changes=[]
@@ -63,6 +64,12 @@ class Relay:
         if targets:
             if self.outbox.full(): self.outbox.get_nowait()
             self.outbox.put_nowait((now,self.sign(dict(day=self.day,sec=now,detected=detected,recent=targets))))
+
+        if self.alerts is not None:
+            orders=self.alerts.events(e.budget,now)
+            if orders:
+                if self.outbox.full(): self.outbox.get_nowait()
+                self.outbox.put_nowait((now,self.sign(dict(day=self.day,sec=now,orders=orders))))
 
     def sign(self,data):
         from cryptography.hazmat.primitives.asymmetric import ec,utils

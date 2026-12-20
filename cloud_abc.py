@@ -550,6 +550,17 @@ async def session(day,part):
     except Exception as exc:
         print("Relay disabled",type(exc).__name__)
 
+    async def restore_paper():
+        while time.time()<end:
+            try:
+                relay.alerts=await asyncio.to_thread(abc_budget.restore_alerts,day,part,DAYS,request,REPO,BRANCH)
+                print("Paper notifications ready",flush=True)
+                return
+            except Exception as exc:
+                print("Paper notifications waiting for history",type(exc).__name__,flush=True)
+                await asyncio.sleep(20)
+    restore_task=asyncio.create_task(restore_paper()) if relay else None
+
     def snapshot():
         data=e.result()
         if relay: data["relay"]=relay.config
@@ -590,6 +601,7 @@ async def session(day,part):
     if market: tasks.append(market)
     if watcher: tasks.append(watcher)
     if notifier: tasks.append(notifier)
+    if restore_task: tasks.append(restore_task)
     for task in tasks: task.cancel()
     await asyncio.gather(*tasks,return_exceptions=True)
     if writer: await writer

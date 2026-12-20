@@ -115,3 +115,73 @@ def publish(day,part,data,closed,request,repo,branch):
     body=dict(branch=branch,message=f'Paper fills {day} {part}',content=base64.b64encode(raw).decode())
     if old:body['sha']=old['sha']
     request('api.github.com',path,body,auth,method='PUT')
+
+
+def paper_orders(data,kind,start):
+    """Match runAccount's 1-minute account, in integer won. None freezes unresolved cash."""
+    if start is None:
+        return None,[]
+    cash,free=start,0
+    orders=[]
+    rows=sorted((r for r in data['rows'] if kind in r[2] and r[3] and r[4]),
+                key=lambda r:(r[3],r[0],r[1]))
+    for signal,code,_,ts,unit,exits in rows:
+        if signal<free or ts+60>=data['end']:
+            continue
+        qty=cash*1000//unit
+        if qty<1:
+            continue
+        cost=(qty*unit+999)//1000
+        common=dict(strategy=kind,code=code,name=data['symbols'][code][0],qty=qty,
+                    entry=ts,buy=unit//1003,cost=cost)
+        orders.append(dict(common,side='buy',at=ts))
+        if not exits[0]:
+            return None,orders
+        free,net=exits[0]
+        pnl=qty*net//1000
+        cash+=pnl
+        orders.append(dict(common,side='sell',at=free,sell=(net+unit)//1000,pnl=pnl,balance=cash))
+    return cash,orders
+
+
+class PaperAlerts:
+    def __init__(self):
+        self.start=dict.fromkeys('ABC',100000)
+        self.seen=set()
+        self.rev=-1
+
+    def carry(self,data):
+        for k in self.start:
+            self.start[k]=paper_orders(data,k,self.start[k])[0]
+
+    def events(self,tape,now):
+        if self.rev==tape.revision:
+            return []
+        data=tape.result()
+        events=[]
+        for k,start in self.start.items():
+            for order in paper_orders(data,k,start)[1]:
+                key=(k,order['entry'],order['code'],order['side'])
+                if key not in self.seen and 0<=now-order['at']<=5:
+                    self.seen.add(key)
+                    events.append(order)
+        if not any(r[3] and r[3]>now or r[5][0] and r[5][0][0]>now for r in data['rows']):
+            self.rev=tape.revision
+        return sorted(events,key=lambda o:(o['at'],o['side']!='sell'))
+
+
+def restore_alerts(day,part,days,request,repo,branch):
+    alerts=PaperAlerts()
+    for d in days:
+        for half in ('am','pm'):
+            if (d,half)==(day,part):
+                return alerts
+            path=f'/repos/{repo}/contents/abc-budget-{d}-{half}.json?ref={branch}'
+            old=request('api.github.com',path,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN']},method='GET')
+            if not old:
+                raise ValueError('missing paper history')
+            data=json.loads(base64.b64decode(old['content']))
+            if not data.get('closed'):
+                raise ValueError('unfinished paper history')
+            alerts.carry(data)
+    raise ValueError('invalid paper session')

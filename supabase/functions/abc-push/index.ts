@@ -46,11 +46,43 @@ async function signed(x:any){
  if(!await crypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},cached.key,bytes(x.sig),enc.encode(x.msg)))return null;
  return m;
 }
+function paperMessage(o:any){
+ const won=(n:number)=>n.toLocaleString("ko-KR")+"원";
+ const sign=(n:number)=>n>0?"+":"";
+ const pct=(n:number,d:number)=>sign(n)+(100*n/d).toFixed(2)+"%";
+ const sale=o.side==="sell";
+ const tm=new Date(o.at*1000+32400000).toISOString().slice(11,19);
+ const title=o.strategy+"형 모의"+(sale?"매도":"매수")+" · "+o.name+" "+o.qty+"주";
+ const body=sale?
+  "순손익 "+sign(o.pnl)+won(o.pnl)+" ("+pct(o.pnl,o.cost)+") · "+won(o.buy)+" → "+won(o.sell)+"\n계좌 누적 "+pct(o.balance-100000,100000)+" · "+tm+" · 1분":
+  "주당 "+won(o.buy)+" · 비용 포함 "+won(o.cost)+"\n"+tm+" · 10만원 기준 · 1분 보유";
+ return {title,body,tag:["paper",o.entry,o.strategy,o.code,o.side].join("-")};
+}
+async function paperDelivery(m:any,sub:any){
+ let count=0;
+ for(const o of m.orders){
+  if(!["buy","sell"].includes(o.side)||!["A","B","C"].includes(o.strategy)||
+     !Number.isSafeInteger(o.at)||o.at>m.sec||m.sec-o.at>5)continue;
+  const payload=paperMessage(o);
+  const id=payload.tag,receipt=crypto.randomUUID(),digest=await hash(receipt);
+  const claimed=await db`insert into abc_push.delivery(event_id,state,receipt_hash,detected_ms,source_kind)
+   values(${id},'pending',${digest},${o.at*1000},${o.side}) on conflict do nothing returning event_id`;
+  if(!claimed.length)continue;
+  const sent=Date.now();
+  let status=0;
+  try{status=await deliver(sub,{...payload,receipt})}catch{}
+  await db`update abc_push.delivery set state=${String(status)},sent_ms=${sent} where event_id=${id}`;
+  if(status>=200&&status<300)count++;
+ }
+ return reply({state:"processed",count});
+}
 async function signal(x:any){
  const m=await signed(x);
  if(!m)return reply({error:"signature"},403);
  const [device]=await db`select subscription from abc_push.device where id=1`;
  if(!device)return reply({state:"unregistered"});
+ if(Array.isArray(m.orders))return paperDelivery(m,device.subscription);
+ if(!Array.isArray(m.recent))return reply({},400);
  let count=0;
  for(const [sec,sector,types,lead,follow] of m.recent){
  const kinds=types.split("+");

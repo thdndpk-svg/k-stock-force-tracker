@@ -72,3 +72,37 @@ assert.equal(runAccount([part],'A',1,'').blocked,3);
         decoded=json.loads(zlib.decompress(base64.b64decode(out['full'])))
         self.assertEqual(decoded['rows'][0][5][0],[62,910000])
         self.assertEqual(set(decoded),{'rows','end','symbols'})
+
+    def test_trade_alerts(self):
+        t=c.Engine(0,800).budget
+        a=b.PaperAlerts()
+        t.signal(1,'000660','ABC')
+        t.trade('000660',2,30000)
+        buys=a.events(t,2)
+        self.assertEqual([(o['strategy'],o['qty']) for o in buys],[('A',3),('B',3),('C',3)])
+        self.assertEqual(a.events(t,3),[])
+        t.signal(4,'005930','AC')
+        t.trade('005930',5,4000)
+        self.assertEqual(a.events(t,5),[])
+        t.trade('000660',62,31000)
+        sales=a.events(t,62)
+        self.assertEqual([(o['side'],o['pnl'],o['balance']) for o in sales],[('sell',2730,102730)]*3)
+        self.assertEqual(a.events(t,63),[])
+        afternoon=b.PaperAlerts()
+        afternoon.carry(t.result())
+        t=c.Engine(800,1800).budget
+        t.signal(810,'005930','B')
+        t.trade('005930',811,101000)
+        self.assertEqual(afternoon.events(t,811)[0]['qty'],1)
+        t.trade('005930',871,100000)
+        self.assertEqual(afternoon.events(t,871)[0]['pnl'],-1303)
+
+    def test_alert_skip(self):
+        t=c.Engine(0,800).budget
+        a=b.PaperAlerts()
+        t.signal(1,'000660','ABC')
+        t.trade('000660',2,100000)
+        self.assertEqual(a.events(t,2),[])
+        t.signal(5,'005930','A')
+        t.trade('005930',6,1000)
+        self.assertEqual(a.events(t,20),[])
