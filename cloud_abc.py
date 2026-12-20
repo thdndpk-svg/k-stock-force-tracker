@@ -118,6 +118,7 @@ class Engine:
         self.count=Counter()
         self.received=self.seconds=self.ready=self.reconnects=0
         
+        self.traces={s:deque(maxlen=181) for s,*_ in PAIRS}
         self.recent=[]
         self.last_tick=0
 
@@ -158,6 +159,10 @@ class Engine:
         live=eligible=False
         for sector,a,b in PAIRS:
             h=self.series[sector]
+            if now%5==0:
+                prices=[self.latest.get(k) for k in (a,b)]
+                point=[v[1] if v and 0<=now-v[0]<=5 else None for v in prices]
+                self.traces[sector].append((now,*point))
             if any(k not in self.latest or not 0<=now-self.latest[k][0]<=2 for k in (a,b)):
                 h.clear()
                 continue
@@ -179,6 +184,28 @@ class Engine:
         events=[(now,s,a,b,k) for (s,a,b),k in alerts.items()]
         self.recent=(self.recent+[(now,s,"+".join(k),NAMES[a],NAMES[b]) for _,s,a,b,k in events])[-8:]
         return events
+
+    def chart(self):
+        # Publish derived changes only. Never forward raw ticks.
+        chart={}
+        for sector,a,b in PAIRS:
+            trace=list(self.traces[sector])
+            base=next((r for r in trace if r[1] and r[2]),None)
+            points=[]
+            if base:
+                for r in trace:
+                    if r[0]>=base[0]:
+                        points.append([r[0]]+[round(100*(r[i]/base[i]-1),4) if r[i] else None for i in (1,2)])
+            h=list(self.series[sector])
+            stats={}
+            if len(h)==121:
+                x,y=([q[j]/p[j]-1 for p,q in zip(h,h[1:])] for j in (0,1))
+                spread=[log(v/u) for u,v in h]
+                sd=pstdev(spread[:-1])
+                stats=dict(ab=round(corr(x[:-4],y[4:]),3),ba=round(corr(y[:-4],x[4:]),3),
+                           z=round((spread[-1]-fmean(spread[:-1]))/sd,2) if sd>1e-9 else None)
+            chart[sector]=dict(points=points, samples=len(h), **stats)
+        return chart
 
     def result(self):
         metrics={}
@@ -207,7 +234,7 @@ class Engine:
                 metrics[k+str(m)]=dict(total=self.count[k],done=len(values),
                     hits=sum(x[-1]>0 for x in values),wins=sum(x[-1]>COST for x in values),
                     net=sum(x[-1]-COST for x in values),trades=trades,balance=balance,high=high,low=low,dd=dd)
-        return dict(metrics=metrics,sectors=sectors,received=self.received,seconds=self.seconds,ready=self.ready,
+        return dict(chart=self.chart(),metrics=metrics,sectors=sectors,received=self.received,seconds=self.seconds,ready=self.ready,
                     reconnects=self.reconnects,last_tick=self.last_tick,
                     recent=list(self.recent))
 
@@ -250,7 +277,12 @@ def combine(parts):
 
 
 def book_update(book,day,part,result,closed,now):
+    # Keep intraday traces for the latest day only, away from the historical metrics.
+    for old in book.values():
+        old.pop("chart",None)
     d=book.setdefault(day,{"parts":{}})
+    result=dict(result)
+    d["chart"]=result.pop("chart",{})
     d["parts"][part]={"data":result,"closed":closed}
     d["today"]=combine([d["parts"][k]["data"] for k in ("am","pm") if k in d["parts"]])
     d["closed"]=all(d["parts"].get(k,{}).get("closed") for k in ("am","pm"))
@@ -331,7 +363,7 @@ async def session(day,part):
     await asyncio.sleep(max(0,start-15-time.time()))
     e=Engine(start,end)
     reader=asyncio.create_task(reconnect(e,day))
-    next_save=start+150
+    next_save=start+45
     while time.time()<end:
         now=int(time.time())
         if now>=start:
@@ -340,7 +372,7 @@ async def session(day,part):
             print("seconds / eligible / ticks",e.seconds,e.ready,e.received,flush=True)
             try: await asyncio.to_thread(publish,day,part,e.result(),False)
             except Exception as err: print("Snapshot unavailable",type(err).__name__)
-            next_save=now+180
+            next_save=now+45
         await asyncio.sleep(max(.01,now+1.01-time.time()))
     reader.cancel()
     await asyncio.gather(reader,return_exceptions=True)

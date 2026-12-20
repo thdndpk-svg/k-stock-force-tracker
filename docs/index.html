@@ -100,6 +100,117 @@ ul { margin:9px 0 0; padding-left:18px; color:#334155; font-size:13px; line-heig
 </style>
 </head>
 <body>
+<nav id="switcher">
+<div class="brand"><svg width="30" height="29" viewBox="0 0 30 29" fill="none" stroke="#44e0c3" stroke-width="4"><path d="M3 24V14M11 27V6M19 21V11M27 16V1"/></svg>K-STOCK <span>FORCE</span></div>
+<div><button id="classic">주식 분석</button><button id="quant">ABC 모의검증</button></div>
+<time id="kst"></time>
+</nav>
+<style>
+#switcher{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:0 max(4%,(100% - 1390px)/2);height:64px;background:#0b121e;color:#eff7ff;border-bottom:1px solid #233043}
+#switcher .brand{display:flex;align-items:center;gap:7px;font:bold 16px Arial;letter-spacing:1px}
+.brand span{color:#47debf}
+#switcher button{background:none;border-radius:0;height:64px;padding:0 19px;border-bottom:3px solid transparent;color:#9baec4;font-size:15px;cursor:pointer}
+#switcher button[aria-pressed=true]{color:#53e4c8;border-color:currentColor;background:linear-gradient(transparent,#13302f)}
+#kst{font:14px monospace;color:#afc4d8}
+header{top:64px}
+body.desk{background:#080e18}
+body.desk header,body.desk main,body:not(.desk) #abc20{display:none}
+#abc20{max-width:1430px;padding:20px;margin:auto;color:#edf3fa;--sea:#49e4c3;--vio:#bd9aff;--dim:#9bacbf;--rule:#243246;font-size:14px;font-variant-numeric:tabular-nums;line-height:1.5;scroll-margin-top:70px}
+#abc20 *{min-width:0}
+#abc20 h2,#abc20 h3{margin:0;letter-spacing:-.6px}
+#abc20 h2{font-size:24px}
+#abc20 h3{font-size:16px}
+#abc20 small,#abc20 .dim{color:var(--dim);font-size:12px}
+#abc20 .flex,#abc20 .tools{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#abc20 .tools{gap:5px;justify-content:flex-start}
+#abc20 .box,#abc20 .tile{background:#101a29;border:1px solid var(--rule);border-radius:13px;padding:16px}
+#abc20 .box{margin-top:14px}
+#abc20 button,#abc20 select{font:600 13px inherit;font-family:inherit;font-size:13px;cursor:pointer;background:#19273a;border:1px solid #34445b;border-radius:7px;color:#dbe7f7;padding:8px 11px}
+#abc20 button:hover,#abc20 button[aria-pressed=true]{border-color:var(--sea);color:var(--sea);background:#123331}
+#abc20 .split{display:grid;gap:14px;grid-template-columns:1.7fr 1fr}
+#abc20 .lower{grid-template-columns:1fr 1fr}
+#abc20 .eyebrow{color:var(--sea);font:bold 11px monospace;letter-spacing:1.4px}
+#abc20 .vitals{display:grid;grid-template-columns:repeat(5,1fr);background:linear-gradient(110deg,#122731,#101a29 60%);padding:15px 0}
+#abc20 .vitals div{padding:0 18px;border-right:1px solid var(--rule)}
+#abc20 .vitals div:last-child{border:0}
+#abc20 .vitals b{display:block;font-size:21px;line-height:1.4}
+#abc20 .matrix{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+#abc20 .tile{padding:12px;display:grid;grid-template-columns:1.35fr 1fr;text-align:left;gap:4px 8px;align-items:center;background:#0c1522;font-weight:500}
+#abc20 .tile svg{grid-row:2/4;grid-column:2;width:100%;height:49px}
+#abc20 .tile strong{font-size:14px;color:#fff}
+#abc20 .tile small{text-align:right;font-size:11px}
+#abc20 .tile span{display:flex;justify-content:space-between;gap:5px;font-size:12px}
+#abc20 .plot{position:relative;height:236px;margin:10px 0;touch-action:pan-y}
+#abc20 canvas{width:100%;height:100%;display:block}
+#abc20 .tagline{font-size:12px;color:#ffd080;background:#392c19;padding:4px 9px;border-radius:5px}
+#abc20 .stats{border-top:1px solid var(--rule);padding-top:10px;margin-top:10px;display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+#abc20 .stats b{display:block;font-size:17px}
+#abc20 .strat{border-top:1px solid var(--rule);margin-top:12px;padding-top:12px}
+#abc20 .strat strong{font-size:16px}
+#abc20 .bar{background:#233349;height:5px;border-radius:3px;overflow:hidden;margin:8px 0}
+#abc20 .bar i{display:block;height:100%;transition:width .6s}
+#abc20 .rec{padding:10px 0;border-bottom:1px solid var(--rule);font-size:13px}
+#abc20 .gridrow{display:grid;grid-template-columns:1fr repeat(3,1.3fr);text-align:right;gap:4px}
+#abc20 .gridrow span:first-child{text-align:left}
+#abc20 summary{cursor:pointer;color:#c4d7ec}
+#abc20 .notice{margin-top:9px;font-size:13px;color:#afc2da}
+#abc20 .notice b{color:#ffd080}
+#abc20 .pair{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;font-weight:700}
+@media(max-width:940px){
+#abc20 .split{grid-template-columns:1fr}
+#abc20 .matrix{grid-template-columns:repeat(2,1fr)}
+#abc20 .vitals div{padding:0 9px}
+#abc20 .vitals b{font-size:16px}
+}
+@media(max-width:640px){
+#switcher{padding:0 10px;height:54px}
+header{top:54px}
+#switcher .brand{font-size:12px;gap:4px}
+#switcher svg{width:19px}
+#switcher button{padding:0 8px;height:54px;font-size:13px}
+#kst,.brand span{display:none}
+#abc20{padding:12px 10px}
+#abc20 .matrix{grid-template-columns:1fr;gap:7px}
+#abc20 .box{padding:12px;margin-top:10px}
+#abc20 .split{gap:0}
+#abc20 .vitals{grid-template-columns:repeat(3,1fr);gap:10px 0;padding:10px 2px}
+#abc20 .vitals div:nth-child(3){border:0}
+#abc20 .vitals div:last-child{grid-column:span 2}
+#abc20 .vitals b{font-size:15px}
+#abc20 .plot{height:205px}
+#abc20 button,#abc20 select{font-size:12px;padding:8px}
+#abc20 .stats small{font-size:11px}
+#abc20 .gridrow{font-size:11px}
+#abc20 .tile span{font-size:13px}
+}
+</style>
+<section id="abc20">
+<div class="flex"><div><div class="eyebrow">KRX &nbsp; / &nbsp; PAPER TRADING</div><h2>선행·후행 모니터</h2></div>
+<div class="tools"><select id="qday" aria-label="거래일"><option>첫 거래일 대기</option></select><select id="qscope" aria-label="성과 기간"><option value="day">당일</option><option value="all">선택일까지 누적</option></select><button id="reloadq">↻ 갱신</button></div></div>
+<div class="notice" id="healthq" role="status">수집 상태 확인 중</div>
+<div class="box vitals" id="vital"></div>
+<div class="split">
+<div class="box">
+<div class="flex"><div class="tools"><select id="sectorq" aria-label="비교 업종"></select><h3>상대 수익률</h3></div><div class="tools" id="ranges"></div></div>
+<div class="flex" style="margin-top:10px"><span id="modeq"></span><button id="playq">재생</button></div>
+<div class="pair" id="legendq"></div>
+<div class="plot"><canvas id="plotq" aria-label="두 종목의 구간 시작 대비 수익률 비교"></canvas></div>
+<div id="readq" class="dim"></div>
+<div id="statq" class="stats"></div>
+</div>
+<div class="box"><div class="flex"><h3>전략별 성과</h3><div class="eyebrow">A / B / C</div></div>
+<div class="tools" id="mins" style="margin-top:12px"></div>
+<div id="strategies"></div><div class="notice" id="leadq"></div></div>
+</div>
+<div class="box" id="wallq"><div class="flex"><h3>업종별 종목 비교</h3><small id="wallnote"></small></div><div class="matrix" id="tiles"></div></div>
+<div class="split lower">
+<div class="box"><div class="flex"><h3>최근 포착 신호</h3><small>선택일 · 최근 8건</small></div><div id="logq"></div></div>
+<div class="box"><div class="flex"><h3>업종별 적중률</h3><small id="sectorlabel"></small></div><div id="hitq"></div></div></div>
+<details class="box"><summary>수집 주기와 검증 기준 보기</summary><p class="dim">12월 21일 ~ 1월 20일 · 9개 업종 18개 고정 종목 · 실제 주문 없음. 체결을 1초 단위로 분석하고 차트는 5초 간격의 변동률을 표시합니다. 차트 기준점은 구간 내 첫 동시 관측값입니다. 당일 최신 15분만 보관하며 빈 구간은 연결하지 않습니다. 약 45초마다 요약을 게시하고 화면은 20초마다 확인합니다. GitHub 지연이 생길 수 있습니다.</p>
+<p class="dim">A는 4초 선행 상관과 상승 조건, B는 상대가격 이탈과 평균회귀 속도, C는 두 조건의 결합입니다. 4초는 검증 가정입니다. 진단값은 최근 121초 표본을 사용합니다. Z는 두 번째 종목의 첫 번째 종목 대비 로그 가격비 이탈 정도입니다. 장중 11시 15분 수집 작업 전환 때 공백이 생길 수 있습니다.</p>
+<p class="dim">신호 다음 초부터 5초 이내 첫 체결과 각 목표 시각부터 15초 이내 첫 체결을 비교합니다. 적중률은 정산 중 상승 비율입니다. 순수익률은 왕복 0.30% 비용을 가정하며 모의 계좌는 겹치지 않은 거래만 재투자합니다. 낙폭은 청산 잔고 기준입니다. 미정산에는 체결 누락도 포함됩니다.</p></details>
+</section>
+
 <header>
   <h1>윤희야 대박나라 화이팅</h1>
   <div class="actions">
@@ -109,108 +220,6 @@ ul { margin:9px 0 0; padding-left:18px; color:#334155; font-size:13px; line-heig
   <div class="stamp" id="stamp">데이터 불러오는 중</div>
 </header>
 <main>
-<section class="panel" id="abc20">
-<style>
-#abc20 {border-top:3px solid #0f766e;line-height:1.5}
-#abc20 .controls{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0}
-#abc20 select,#abc20 button{background:white;color:#174e4c;border:1px solid #b1ceca;padding:7px;border-radius:7px;font:inherit;font-size:13px}
-#abc20 .small{font-size:12px;color:#526175;overflow-wrap:anywhere}
-#abc20 .abcrow{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:4px;align-items:center;padding:9px 0;border-bottom:1px solid #d8e2e9;font-size:13px}
-#abc20 .abcrow div:not(:first-child){text-align:right}
-#abc20 .abcrow small{display:block;color:#526175;font-size:11px}
-#abc20 summary{cursor:pointer;color:#135f59;margin-top:9px;font-size:13px}
-</style>
-<h2>ABC 모의검증 · 20거래일</h2>
-<div id="abc-health" class="small" role="status">첫 집계 대기 · 12월 21일 시작</div>
-<div class="controls">
-<select id="abc-day" aria-label="거래일"><option value="">최근 거래일</option></select>
-<select id="abc-scope" aria-label="기간"><option value="day">당일</option><option value="all">선택일까지 누적</option></select>
-<select id="abc-min" aria-label="보유 시간"><option value="1">1분</option><option value="3">3분</option><option value="5">5분</option><option value="10">10분</option></select>
-<button id="abc-update">조회</button></div>
-<div id="abc-score"></div>
-<details open><summary>선택일 최근 신호</summary><div id="abc-signals" class="small">수신 대기</div></details>
-<details><summary>업종별 적중률 · 적중 건수 / 정산 건수</summary><div id="abc-sectors" class="small">정산 대기</div></details>
-<details><summary>검증 기준과 한계</summary><div class="small">
-9개 업종 18종목 고정 · KRX 체결을 1초 단위로 관찰합니다. A는 4초 선행 관계, B는 상대가격 평균회귀, C는 두 조건의 결합입니다. 4초는 검증 가정입니다.
-신호 다음 초부터 5초 이내 첫 체결과 목표 시각부터 15초 이내 첫 체결을 비교합니다. 적중은 상승, 순수익은 왕복 0.30% 차감 기준입니다.
-신호별 평균과 별개로 계좌는 겹치지 않은 정산 거래에만 순서대로 재투자합니다. 낙폭은 청산 잔고 기준입니다.
-오전 11시 15분 수집 작업 교체 시 재관찰합니다. 공백과 장 종료로 정산할 수 없는 신호는 비율에서 제외합니다.
-실제 주문은 없습니다. 화면은 약 3분마다 게시되는 요약으로, 전송 지연이 생길 수 있습니다.</div></details>
-</section>
-<script>
-(()=>{
-const el=k=>document.getElementById('abc-'+k);
-const label={A:'선행·후행',B:'평균회귀',C:'결합'};
-let book={},busy=false;
-const tm=t=>t?new Date(t*1000).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour12:false}):'없음';
-const pct=n=>Number.isFinite(n)?(100*n).toFixed(2)+'%':'—';
-function render(){
- const day=el('day').value, d=book[day];
- if(!d)return;
- const days=Object.keys(book).sort().filter(x=>x<=day&&(el('scope').value==='all'||x===day));
- const stale=Date.now()/1000-d.today.last_tick>420;
- const status=d.closed?'집계 종료':stale?'지연 또는 중단':'수집 중';
- el('health').textContent=day+' · '+d.ordinal+'/20 · '+status+' · KST 체결 '+tm(d.today.last_tick)+' · 게시 '+tm(d.published)+' · 분석 가능 '+Math.floor(d.today.ready/60)+'분'+(d.today.ready?'':' · 유효 표본 부족')+(days.length<d.ordinal&&el('scope').value==='all'?' · 누락일 있음':'');
- el('score').replaceChildren();
- const row=(items)=>{
-   const line=document.createElement('div');line.className='abcrow';
-   for(const [main,sub] of items){const cell=document.createElement('div'),s=document.createElement('small');cell.textContent=main;s.textContent=sub;cell.append(s);line.append(cell)}
-   el('score').append(line);
- };
- row([['전략','정산 / 신호'],['적중률','순수익 비율'],['평균 순수익률','계좌 수익률']]);
- for(const k of 'ABC'){
-  let total=0,n=0,h=0,w=0,net=0,b=1,dd=0,peak=1,trades=0;
-  for(const date of days){
-   const r=book[date].today.metrics[k+el('min').value];
-   total+=r.total;n+=r.done;h+=r.hits;w+=r.wins;net+=r.net;
-   dd=Math.min(dd,r.dd,b*r.low/peak-1);peak=Math.max(peak,b*r.high);b*=r.balance;trades+=r.trades;
-  }
-  row([[k+' '+label[k],n+' / '+total],[pct(h/n),pct(w/n)],[pct(net/n),trades?pct(b-1):'—']]);
-  const note=document.createElement('div');note.className='small';note.textContent='미정산 '+(total-n)+' · 계좌 '+trades+'건 · 최대 낙폭 '+(trades?pct(dd):'—');el('score').append(note);
- }
- const target=el('sectors'), groups=new Map();
- target.replaceChildren();
- for(const date of days){
-  for(const [sector,stats] of Object.entries(book[date].today.sectors||{})){
-   if(!groups.has(sector))groups.set(sector,Array.from('ABC',()=>[0,0]));
-   Array.from('ABC').forEach((key,i)=>{
-    const [hits,n]=stats[key+el('min').value]||[0,0];
-    groups.get(sector)[i][0]+=hits;groups.get(sector)[i][1]+=n;
-   });
-  }
- }
- for(const [sector,stats] of groups){
-  const line=document.createElement('p');
-  line.textContent=sector+' · '+stats.map(([h,n],i)=>'ABC'[i]+' '+(n?pct(h/n)+' ('+h+'/'+n+')':'—')).join(' · ');
-  target.append(line);
- }
- if(!groups.size)target.textContent='정산 대기';
- const signals=el('signals');signals.replaceChildren();
- for(const [t,s,k,a,b] of [...d.today.recent].reverse()){
-  const p=document.createElement('p');p.textContent=tm(t)+' · '+s+' · '+k+' · '+a+' → '+b;signals.append(p)
- }
- if(!d.today.recent.length)signals.textContent=d.today.ready?'포착 신호 없음':'관찰 자료 부족';
-}
-async function refresh(){
- if(busy)return;
- busy=true;
- try{
- const res=await fetch('https://raw.githubusercontent.com/thdndpk-svg/k-stock-force-tracker/abc20-results-20261221/abc20.json?v='+Math.floor(Date.now()/90000),{cache:'no-store'});
- if(!res.ok)throw Error();
- const next=await res.json(),dates=Object.keys(next).sort().reverse(),prev=el('day').value;
- if(!dates.length)throw Error();
- const latest=Object.keys(book).sort().pop();
- book=next;el('day').replaceChildren(...dates.map(d=>new Option(d,d)));
- el('day').value=prev&&prev!==latest&&book[prev]?prev:dates[0];render();
- }catch(_){el('health').textContent=Object.keys(book).length?'갱신 실패 · 이전 자료 표시 중':'아직 게시된 결과가 없거나 연결할 수 없습니다.'}
- finally{busy=false}
-}
-for(const name of ['day','scope','min'])el(name).onchange=render;
-el('update').onclick=refresh;
-refresh();setInterval(()=>{if(!document.hidden)refresh()},90000);
-})();
-</script>
-
   <section class="metrics">
     <div class="metric"><span>분석 종목</span><b id="m-count">-</b></div>
     <div class="metric"><span>발굴 강함</span><b id="m-strong">-</b></div>
@@ -661,6 +670,153 @@ loadData().catch(err => {
   document.querySelector("#stocks").innerHTML = `<div class="empty">${esc(err.message)}</div>`;
 });
 setInterval(() => loadData().catch(() => {}), 120000);
+</script>
+<script>
+(()=>{
+const $=s=>document.getElementById(s), pairs={"반도체": ["삼성전자", "SK하이닉스"], "2차전지": ["LG에너지솔루션", "삼성SDI"], "바이오": ["삼성바이오로직스", "셀트리온"], "방산": ["한화에어로스페이스", "현대로템"], "조선": ["HD현대중공업", "한화오션"], "전력": ["두산에너빌리티", "HD현대일렉트릭"], "로봇": ["두산로보틱스", "레인보우로보틱스"], "자동차": ["현대차", "기아"], "금융": ["KB금융", "신한지주"]}, names=Object.keys(pairs),colors=['#49e4c3','#bc9aff','#ffba65'], ks=['A','B','C'];
+const escQ=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const tm=t=>t?new Date(t*1000+32400000).toISOString().slice(11,19):'—';
+const pc=x=>Number.isFinite(x)?(x>0?'+':'')+(x*100).toFixed(2)+'%':'—';
+const rate=(h,n)=>n?(h*100/n).toFixed(1)+'%':'—';
+let book={},busy=false,err='',minute=1,range=15,sector=names[0],frame=0,playing=true,hover=null,replay=0;
+const current=()=>book[$('qday').value], latest=()=>Object.keys(book).sort().pop();
+const demo=true;
+const mock=Object.fromEntries(names.map((n,j)=>{
+ let p=0,arr=[],seed=27+j*91;
+ for(let i=0;i<300;i++){
+ seed=seed*16807%2147483647;p+=.011*Math.sin(i*.17+j)+.065*(seed/2147483647-.5)+.008*Math.sin(i*.067+j)+.003*(j%3-1);
+ arr.push([i*5,p,(arr[Math.max(0,i-8)]?.[1]||0)*.82+.05*Math.cos(i*.09+j)+.009*Math.sin(i*2.1)]);
+ }
+ return [n,{points:arr}];
+}));
+function view(n){
+ const d=current(),sample=!d&&demo,raw=(sample?mock[n]:d?.chart?.[n])?.points||[];
+ const end=sample?181+frame:replay?Math.min(replay,raw.length):raw.length,rows=raw.slice(Math.max(0,end-1-range*12),end);
+ const base=rows.find(r=>r[1]!=null&&r[2]!=null);
+ if(!base)return [];
+ return rows.filter(r=>r[0]>=base[0]).map(r=>[r[0],...[1,2].map(i=>r[i]==null?null:(r[i]-base[i])/(100+base[i]))]);
+}
+function controls(id,list,active,fn){
+ $(id).replaceChildren(...list.map(v=>{const b=document.createElement('button');b.textContent=v+'분';b.setAttribute('aria-pressed',v===active);b.onclick=()=>{fn(v);controls(id,list,v,fn)};return b}));
+}
+function health(){
+ const d=current(),t=Date.now()/1000;
+ $('kst').textContent=tm(t)+' KST';
+ const state=!d?'첫 집계 대기 · 12월 21일 시작':d.closed?'집계 종료':t-d.today.last_tick>150?'체결 지연 또는 중단':'체결 수집 중';
+ $('healthq').innerHTML='<b>● '+state+'</b>　'+(d?'체결 '+tm(d.today.last_tick)+' · 게시 '+tm(d.published)+' KST · 재연결 '+d.today.reconnects+'회':'9개 업종 · 18종목 · 모의 전용')+(err?' · '+err:'');
+}
+function performance(){
+ const day=$('qday').value,d=current(),t=d?.today,all=$('qscope').value==='all';
+ const days=Object.keys(book).sort().filter(k=>k<=day&&(all||k===day)).map(k=>book[k].today);
+ const vals=[['거래일',d?d.ordinal+' / 20':'0 / 20'],['당일 체결',t?t.received.toLocaleString():'—'],['분석 가능',t?Math.floor(t.ready/60)+'분':'—'],['당일 전략 신호',t?ks.reduce((s,k)=>s+t.metrics[k+'1'].total,0)+'건':'—'],['마지막 체결',tm(t?.last_tick)]];
+ $('vital').innerHTML=vals.map(([a,b])=>'<div><small>'+a+'</small><b>'+b+'</b></div>').join('');
+ $('strategies').innerHTML=ks.map((k,i)=>{
+ let n=0,total=0,h=0,w=0,net=0,b=1,peak=1,dd=0,tr=0;
+ for(const date of days){
+ const r=date.metrics[k+minute];total+=r.total;n+=r.done;h+=r.hits;w+=r.wins;net+=r.net;
+ dd=Math.min(dd,r.dd,b*r.low/peak-1);peak=Math.max(peak,b*r.high);b*=r.balance;tr+=r.trades;
+ }
+ return '<div class="strat"><div class="flex"><strong style="color:'+colors[i]+'">'+k+'　'+['선행·후행','평균회귀','결합'][i]+'</strong><strong>적중 '+rate(h,n)+'</strong></div><div class="bar"><i style="background:'+colors[i]+';width:'+(n?100*h/n:0)+'%"></i></div><div class="flex"><span>평균 순수익 '+pc(net/n)+'</span><span>계좌 '+pc(tr?b-1:NaN)+'</span></div><small>정산 '+(d?n+' / '+total:'—')+'　순수익 비율 '+rate(w,n)+'　낙폭 '+pc(tr?dd:NaN)+'</small></div>';
+ }).join('');
+ $('leadq').textContent=(all?'누적':'당일')+' · '+minute+'분 기준 · 왕복 비용 0.30% 적용'+(all&&days.length<d?.ordinal?' · 누락일 있음':'');
+ $('sectorlabel').textContent=minute+'분 · 적중 / 정산';
+ $('hitq').innerHTML=[['업종',...ks],...names.map(n=>[n,...ks.map(k=>{
+ let h=0,c=0;for(const date of days){const r=date.sectors?.[n]?.[k+minute];if(r){h+=r[0];c+=r[1]}}
+ return c?rate(h,c)+'<br><small>'+h+' / '+c+'</small>':'—';
+ })])].map(row=>'<div class="rec gridrow">'+row.map((s,i)=>'<span style="color:'+(colors[i-1]||'inherit')+'">'+s+'</span>').join('')+'</div>').join('');
+ $('logq').innerHTML=(t?.recent||[]).slice().reverse().map(([ts,s,k,a,b])=>'<div class="flex rec"><small>'+tm(ts)+' · '+escQ(s)+'</small><b>'+escQ(a)+' → '+escQ(b)+'</b><span style="color:'+colors[0]+'">'+escQ(k)+'</span></div>').join('')||'<p class="dim">'+(!d?'첫 집계 후 실제 신호가 표시됩니다.':t.ready?'아직 포착된 신호가 없습니다.':'분석 표본을 모으는 중입니다.')+'</p>';
+}
+function bounds(rows){
+ const v=rows.flatMap(r=>r.slice(1)).filter(Number.isFinite);
+ return [Math.min(-.0001,...v),Math.max(.0001,...v)];
+}
+function spark(rows){
+ const [lo,hi]=bounds(rows);
+ return '<svg viewBox="0 0 140 50" preserveAspectRatio="none">'+[1,2].map(k=>{
+ let path='',prev;
+ rows.forEach(([t,...vals],i)=>{const v=vals[k-1];if(v==null){prev=null;return}
+ path+=(prev!=null&&t-prev===5?'L':'M')+(140*i/Math.max(1,rows.length-1)).toFixed(1)+' '+(3+44*(hi-v)/(hi-lo)).toFixed(1);prev=t});
+ return '<path d="'+path+'" fill="none" stroke="'+colors[k-1]+'" stroke-width="1.6"/>';
+ }).join('')+'</svg>';
+}
+function tiles(){
+ $('wallnote').textContent=(!current()?'모의 예시 · ':replay?'기록 재생 · ':'')+range+'분 · 카드 선택 시 차트 전환';
+ for(const [j,n] of names.entries()){
+ const b=$('tiles').children[j],rows=view(n),r=rows.at(-1),gap=r&&r[1]!=null&&r[2]!=null?Math.abs(r[1]-r[2])*100:null;
+ b.setAttribute('aria-pressed',n===sector);
+ b.innerHTML='<strong>'+n+'</strong><small>격차 '+(gap==null?'—':gap.toFixed(2)+'%p')+'</small>'+pairs[n].map((s,i)=>'<span style="color:'+colors[i]+'">'+s+'<b>'+pc(r?.[i+1])+'</b></span>').join('')+spark(rows);
+ }
+}
+function draw(){
+ if(!document.body.classList.contains('desk'))return;
+ const d=current(),r=view(sector),q=d?.chart?.[sector],cv=$('plotq'),w=cv.clientWidth,h=cv.clientHeight,scale=Math.min(3,devicePixelRatio||1);
+ if(!w)return;
+ cv.width=w*scale;cv.height=h*scale;
+ const ctx=cv.getContext('2d');ctx.scale(scale,scale);
+ const [lo,hi]=bounds(r),x=i=>5+(w-67)*i/Math.max(1,r.length-1),y=v=>13+(h-41)*(hi-v)/(hi-lo);
+ ctx.font='11px monospace';ctx.textAlign='right';
+ for(let j=0;j<5;j++){
+ const v=lo+(hi-lo)*j/4;ctx.fillStyle='#243246';ctx.fillRect(4,y(v),w-65,1);
+ ctx.fillStyle='#90a5bd';ctx.fillText(r.length?pc(v):'—',w-1,y(v)+4);
+ }
+ ctx.fillStyle='#41536a';ctx.fillRect(4,y(0),w-65,1);
+ const label=i=>d?tm(r[i][0]):Math.round((r[i][0]-r.at(-1)[0])/60)+'분';
+ if(r.length>1){
+ for(let j=0;j<=3;j++){const i=Math.round((r.length-1)*j/3);ctx.textAlign=j===0?'left':'center';ctx.fillStyle='#91a6bf';ctx.fillText(label(i),x(i),h-4)}
+ for(let k=1;k<=2;k++){
+ ctx.beginPath();ctx.strokeStyle=colors[k-1];ctx.lineWidth=1.9;
+ r.forEach((a,i)=>{if(a[k]!=null){if(i&&r[i-1][k]!=null&&a[0]-r[i-1][0]===5)ctx.lineTo(x(i),y(a[k]));else ctx.moveTo(x(i),y(a[k]))}});
+ ctx.stroke();
+ }
+ }else{ctx.fillStyle='#aabbd1';ctx.textAlign='center';ctx.fillText(d?.chart?'동시 체결 표본 대기':'지난 거래일은 성과만 보관합니다',w/2,h/2-10)}
+ const i=hover==null?r.length-1:Math.max(0,Math.min(r.length-1,Math.round((hover-5)*(r.length-1)/(w-67)))),a=r[i];
+ if(a){
+ if(hover!=null){ctx.fillStyle='#90a5bd';ctx.fillRect(x(i),10,1,h-36)}
+ for(let k=1;k<=2;k++)if(a[k]!=null){ctx.fillStyle=colors[k-1];ctx.beginPath();ctx.arc(x(i),y(a[k]),3.5,0,7);ctx.fill()}
+ }
+ $('legendq').innerHTML=pairs[sector].map((n,j)=>'<span style="color:'+colors[j]+'">'+(j?'② ':'① ')+n+'　'+pc(a?.[j+1])+'</span>').join('');
+ $('readq').textContent=(a?label(i)+' · ':'')+(d?'5초 표본 · 최근 표본 '+(q?.samples??0)+'/121':'예시 곡선 · 실제 성과에 포함되지 않음');
+ $('modeq').className=d?'dim':'tagline';
+ $('modeq').textContent=d?(replay?'기록 재생 중 · 5배속':q?'선택일 관측값 · 구간 시작 대비':'과거 성과 조회'):'모의 예시 · 가상 데이터';
+ $('playq').hidden=!!d&&!(q?.points?.length>2);$('playq').textContent=d?(replay?'최신으로':'▷ 기록 재생'):playing?'Ⅱ 일시정지':'▷ 재생';
+ $('statq').innerHTML=[['① → ② 상관',replay?null:q?.ab],['② → ① 상관',replay?null:q?.ba],['상대가격 Z',replay?null:q?.z]].map(([s,v])=>'<div><small>'+s+'</small><b>'+(v??'—')+'</b></div>').join('');
+}
+function renderQ(){health();performance();draw();tiles()}
+async function refreshQ(){
+ if(busy||document.hidden||!document.body.classList.contains('desk'))return;
+ busy=true;$('reloadq').disabled=true;
+ try{
+ const res=await fetch('https://raw.githubusercontent.com/thdndpk-svg/k-stock-force-tracker/abc20-results-20261221/abc20.json?v='+Math.floor(Date.now()/20000),{cache:'no-store',signal:AbortSignal.timeout(12000)});
+ if(!res.ok){if(res.status===404&&!latest()){err='아직 게시된 결과 없음';return}throw Error()}
+ const next=await res.json(),days=Object.keys(next).sort().reverse(),prev=$('qday').value,old=latest();
+ if(!days.length||!days.every(s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&next[s]?.today?.metrics))throw Error();
+ if(old&&next[old]?.published<book[old].published)return;
+ book=next;err='';$('qday').replaceChildren(...days.map(s=>new Option(s,s)));$('qday').value=prev!==old&&book[prev]?prev:days[0];
+ }catch{err=latest()?'갱신 실패 · 이전 기록 표시':'수집 결과 연결 확인 필요'}
+ finally{busy=false;$('reloadq').disabled=false;renderQ()}
+}
+function route(){
+ const on=location.hash==='#abc20';
+ document.body.classList.toggle('desk',on);
+ $('classic').setAttribute('aria-pressed',!on);$('quant').setAttribute('aria-pressed',on);
+ window.scrollTo(0,0);if(on){renderQ();refreshQ()}
+}
+$('classic').onclick=()=>location.hash='stocks-home';$('quant').onclick=()=>location.hash='abc20';
+for(const n of names){
+ $('sectorq').add(new Option(n,n));const b=document.createElement('button');b.className='tile';b.onclick=()=>{replay=0;sector=n;$('sectorq').value=n;hover=null;draw();tiles();$('sectorq').closest('.box').scrollIntoView({block:'center',behavior:'smooth'})};$('tiles').append(b);
+}
+$('sectorq').onchange=e=>{replay=0;sector=e.target.value;hover=null;draw();tiles()};
+controls('ranges',[3,5,15],range,v=>{range=v;draw();tiles()});
+controls('mins',[1,3,5,10],minute,v=>{minute=v;performance()});
+$('playq').onclick=()=>{if(current())replay=replay?0:2;else playing=!playing;draw();tiles()};
+$('reloadq').onclick=refreshQ;$('qday').onchange=()=>{replay=0;renderQ()};$('qscope').onchange=performance;
+$('plotq').onpointermove=e=>{hover=e.offsetX;draw()};$('plotq').onpointerleave=()=>{hover=null;draw()};
+window.addEventListener('resize',draw);window.addEventListener('hashchange',route);
+document.addEventListener('visibilitychange',refreshQ);
+setInterval(()=>{health();if(replay&&!document.hidden&&document.body.classList.contains('desk')&&hover==null){if(++replay>=(current()?.chart?.[sector]?.points?.length||0))replay=0;draw();tiles()}if(!document.hidden&&playing&&!current()&&hover==null&&document.body.classList.contains('desk')){frame=(frame+1)%120;draw();tiles()}},1000);
+setInterval(refreshQ,20000);health();route();
+})();
+
 </script>
 </body>
 </html>

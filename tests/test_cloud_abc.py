@@ -68,3 +68,20 @@ class CloudTest(unittest.TestCase):
         v=data[c.DAYS[0]]['today']['metrics']['B1']
         self.assertEqual(v['done'],2)
         self.assertAlmostEqual(v['balance'],1.017**2)
+
+    def test_chart_gaps_and_archive(self):
+        e=c.Engine(0,200)
+        for t in range(1,122):
+            for k in ('005930','000660'):
+                e.trade(k,t,10000+t,t,t)
+            e.sample(t)
+        self.assertEqual(e.chart()['반도체']['points'][0],[5,0,0])
+        self.assertEqual(e.chart()['반도체']['ab'],1)
+        e.sample(130)
+        self.assertEqual(e.chart()['반도체']['points'][-1],[130,None,None])
+        book={}
+        for day in c.DAYS[:2]:
+            c.book_update(book,day,'am',e.result(),False,131)
+        self.assertNotIn('chart',book[c.DAYS[0]])
+        self.assertIn('chart',book[c.DAYS[1]])
+        self.assertNotIn('chart',book[c.DAYS[1]]['parts']['am']['data'])
