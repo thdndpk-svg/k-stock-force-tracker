@@ -1,0 +1,41 @@
+name: US to Korea discovery
+on:
+  push:
+    branches: [main]
+    paths: ['us_reaction.py', '.github/workflows/us-reaction.yml', 'tests/test_us_reaction.py']
+  workflow_dispatch:
+  schedule:
+    - cron: '27 22 * * 0-4'
+    - cron: '17 8 * * 1-5'
+permissions:
+  contents: write
+concurrency:
+  group: us-reaction
+  cancel-in-progress: false
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_us_reaction.py
+      - name: Compare closed US sessions with subsequent Korean trading days
+        run: python3 -u us_reaction.py
+      - name: Archive aggregate results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import os,json,base64
+          from pathlib import Path
+          from cloud_abc import request,BRANCH,REPO
+          url=f"/repos/{REPO}/contents/us-reaction.json"
+          header={"Authorization":"Bearer "+os.environ["GH_TOKEN"]}
+          old=request("api.github.com",url+"?ref="+BRANCH,headers=header,method="GET")
+          data=Path("us-reaction.json").read_bytes()
+          body=dict(branch=BRANCH,message="US reaction "+json.loads(data)["updated"],content=base64.b64encode(data).decode())
+          if old: body["sha"]=old["sha"]
+          request("api.github.com",url,body,header,method="PUT")
+          PY
