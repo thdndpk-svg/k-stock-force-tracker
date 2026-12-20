@@ -129,6 +129,7 @@ ul { margin:9px 0 0; padding-left:18px; color:#334155; font-size:13px; line-heig
 <button id="abc-update">조회</button></div>
 <div id="abc-score"></div>
 <details open><summary>선택일 최근 신호</summary><div id="abc-signals" class="small">수신 대기</div></details>
+<details><summary>업종별 적중률 · 적중 건수 / 정산 건수</summary><div id="abc-sectors" class="small">정산 대기</div></details>
 <details><summary>검증 기준과 한계</summary><div class="small">
 9개 업종 18종목 고정 · KRX 체결을 1초 단위로 관찰합니다. A는 4초 선행 관계, B는 상대가격 평균회귀, C는 두 조건의 결합입니다. 4초는 검증 가정입니다.
 신호 다음 초부터 5초 이내 첫 체결과 목표 시각부터 15초 이내 첫 체결을 비교합니다. 적중은 상승, 순수익은 왕복 0.30% 차감 기준입니다.
@@ -167,6 +168,23 @@ function render(){
   row([[k+' '+label[k],n+' / '+total],[pct(h/n),pct(w/n)],[pct(net/n),trades?pct(b-1):'—']]);
   const note=document.createElement('div');note.className='small';note.textContent='미정산 '+(total-n)+' · 계좌 '+trades+'건 · 최대 낙폭 '+(trades?pct(dd):'—');el('score').append(note);
  }
+ const target=el('sectors'), groups=new Map();
+ target.replaceChildren();
+ for(const date of days){
+  for(const [sector,stats] of Object.entries(book[date].today.sectors||{})){
+   if(!groups.has(sector))groups.set(sector,Array.from('ABC',()=>[0,0]));
+   Array.from('ABC').forEach((key,i)=>{
+    const [hits,n]=stats[key+el('min').value]||[0,0];
+    groups.get(sector)[i][0]+=hits;groups.get(sector)[i][1]+=n;
+   });
+  }
+ }
+ for(const [sector,stats] of groups){
+  const line=document.createElement('p');
+  line.textContent=sector+' · '+stats.map(([h,n],i)=>'ABC'[i]+' '+(n?pct(h/n)+' ('+h+'/'+n+')':'—')).join(' · ');
+  target.append(line);
+ }
+ if(!groups.size)target.textContent='정산 대기';
  const signals=el('signals');signals.replaceChildren();
  for(const [t,s,k,a,b] of [...d.today.recent].reverse()){
   const p=document.createElement('p');p.textContent=tm(t)+' · '+s+' · '+k+' · '+a+' → '+b;signals.append(p)

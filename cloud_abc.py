@@ -182,9 +182,16 @@ class Engine:
 
     def result(self):
         metrics={}
+        sectors={}
+        sector_for={code:s for s,a,b in PAIRS for code in (a,b)}
         for k in "ABC":
             for m in MINS:
                 values=sorted(self.results[k+str(m)])
+                for _,code,_,gross in values:
+                    if code in sector_for:
+                        tally=sectors.setdefault(sector_for[code],{}).setdefault(k+str(m),[0,0])
+                        tally[0]+=int(gross>0)
+                        tally[1]+=1
                 free=0
                 balance=high=low=1.
                 dd=0.
@@ -200,7 +207,7 @@ class Engine:
                 metrics[k+str(m)]=dict(total=self.count[k],done=len(values),
                     hits=sum(x[-1]>0 for x in values),wins=sum(x[-1]>COST for x in values),
                     net=sum(x[-1]-COST for x in values),trades=trades,balance=balance,high=high,low=low,dd=dd)
-        return dict(metrics=metrics,received=self.received,seconds=self.seconds,ready=self.ready,
+        return dict(metrics=metrics,sectors=sectors,received=self.received,seconds=self.seconds,ready=self.ready,
                     reconnects=self.reconnects,last_tick=self.last_tick,
                     recent=list(self.recent))
 
@@ -227,6 +234,11 @@ def combine(parts):
         for k in ("seconds","ready","received","reconnects"): out[k]+=p[k]
         out["last_tick"]=max(out["last_tick"],p["last_tick"])
         out["recent"]=(out["recent"]+p["recent"])[-8:]
+        for sector,rows in p.get("sectors",{}).items():
+            for key,(hits,n) in rows.items():
+                pair=out["sectors"].setdefault(sector,{}).setdefault(key,[0,0])
+                pair[0]+=hits
+                pair[1]+=n
         for label,v in p["metrics"].items():
             a=out["metrics"][label]
             for k in ("total","done","hits","wins","net","trades"): a[k]+=v[k]

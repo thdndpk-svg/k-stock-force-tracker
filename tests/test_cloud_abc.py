@@ -39,6 +39,9 @@ class CloudTest(unittest.TestCase):
             e.sample(3)
         for t,p in [(2,8000),(4,10100),(64,10101),(184,10000),(304,10400),(604,10500)]:
             e.trade('000660',t,p,t,t)
+        merged=c.combine([e.result(),e.result()])
+        self.assertEqual(merged['sectors']['반도체']['A1'],[2,2])
+        self.assertEqual(merged['sectors']['반도체']['C3'],[0,2])
         r=e.result()['metrics']
         self.assertEqual(r['A1']['total'],1)
         self.assertEqual(r['C1']['hits'],1)
