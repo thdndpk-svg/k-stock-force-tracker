@@ -1,4 +1,48 @@
 (()=>{
+ const el=id=>document.getElementById(id),box=el('noticeDialog'),detail=el('noticeDetail'),list=el('noticeList');
+ const inbox='abc-paper-notices-v1';
+ const url=new URL(location.href);
+ const requested=url.searchParams.get('abcNotice');
+ const time=rx=>new Date(rx).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false});
+ const node=(tag,s)=>{const n=document.createElement(tag);n.textContent=s;return n};
+ function select(n){
+  detail.replaceChildren(node('strong',n.title),node('small',time(n.rx)+' 수신'),node('p',n.body));
+  for(const b of list.children)b.setAttribute('aria-current',String(b.dataset.key===n.id));
+  box.scrollTop=0;
+ }
+ let entries=[];
+ async function refresh(){
+  try{
+   const cache=await caches.open(inbox);
+   const rows=await Promise.all((await cache.keys()).map(async k=>(await cache.match(k))?.json()));
+   entries=rows.filter(Boolean).sort((a,b)=>b.rx-a.rx);
+   el('noticeButton').textContent='🔔 알림 내역'+(entries.length?' · '+entries.length:'');
+   list.replaceChildren(...entries.map(n=>{
+    const b=node('button',n.title);b.type='button';b.dataset.key=n.id;
+    b.append(node('small',time(n.rx)));b.onclick=()=>select(n);return b;
+   }));
+  }catch{entries=[]}
+ }
+ async function openInbox(id){
+  await refresh();
+  if(!box.open)box.showModal();
+  const n=id?entries.find(v=>v.id===id):entries[0];
+  if(n)select(n);
+  else detail.textContent=id?'이 알림은 기기에 남아 있지 않습니다.':'업데이트 후 받은 알림이 여기에 표시됩니다.';
+ }
+ el('noticeExample').onclick=()=>{
+  detail.replaceChildren(node('strong','시험 예시 · A형 삼성전자 3주'),node('p','모의매수 30,000원 × 3주\n비용 포함 90,270원\n모의매도 31,000원 × 3주\n순손익 +2,730원 (+3.02%)\n10만 원 계좌 누적 +2.73%'));
+  box.scrollTop=0;
+ };
+ el('noticeButton').onclick=()=>openInbox();
+ el('noticeClose').onclick=()=>box.close();
+ navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='abc-inbox')refresh()});
+ if(requested){
+  url.searchParams.delete('abcNotice');history.replaceState(history.state,'',url);
+  openInbox(requested);
+ }else refresh();
+})();
+(()=>{
  const el=id=>document.getElementById(id),stat=el('push-status'),on=el('push-on'),off=el('push-off'),test=el('push-test'),pin=el('push-pin');
  const url='https://glrztfhxrwrsljhibaps.supabase.co/functions/v1/abc-push';
  let owner=localStorage.getItem('abc-device')||'',reg,key,working=false;
@@ -46,6 +90,8 @@
  test.onclick=task(async()=>{await api('test');stat.textContent='시험 알림 발송 접수 · 폰 알림창을 확인하세요.'});
  off.onclick=task(async()=>{
  await api('remove');
+ await caches.delete('abc-paper-notices-v1').catch(()=>{});
+ document.getElementById('noticeButton').textContent='🔔 알림 내역';
  localStorage.removeItem('abc-enabled');localStorage.removeItem('abc-device');owner='';mode(false);
  const r=await navigator.serviceWorker.getRegistration('./');
  const sub=await r?.pushManager.getSubscription();if(sub)await sub.unsubscribe();

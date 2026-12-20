@@ -215,6 +215,28 @@ header{top:54px}
 }
 </style>
 <section id="abc20">
+<style>
+#noticeButton{color:#84f3d1;background:#123339;border:1px solid #2c6360}
+#noticeDialog{width:min(420px,94vw);max-height:86dvh;box-sizing:border-box;border:1px solid #376678;border-radius:18px;padding:18px;background:#0c1929;color:#eef7ff;text-align:left;box-shadow:0 12px 56px #0009}
+#noticeDialog::backdrop{background:#020916bb}
+#noticeDialog button{background:#152b41;color:#e0f0ff;border:1px solid #314e65;white-space:normal;height:auto;padding:11px;border-radius:10px;line-height:1.5}
+#noticeDialog small{color:#9fb8cc;display:block;margin:6px 0;font-size:12px}
+#noticeDialog h3{margin:0;font-size:19px;color:#f4f9ff}
+#noticeDetail{border-radius:12px;background:#102d37;border:1px solid #28565d;padding:15px;margin:12px 0;overflow-wrap:anywhere}
+#noticeDetail strong{font-size:18px;color:#79ecd0}
+#noticeDetail p{white-space:pre-wrap;font-size:16px;line-height:1.65;margin:10px 0 0;color:#fff}
+#noticeList button{display:block;width:100%;text-align:left;margin:7px 0;overflow-wrap:anywhere}
+#noticeList button[aria-current=true]{border-color:#60d7c1}
+</style>
+<div class="flex"><button type="button" id="noticeButton">🔔 알림 내역</button></div>
+<dialog id="noticeDialog" aria-labelledby="noticeHeading">
+<div style="display:flex;align-items:center;justify-content:space-between"><h3 id="noticeHeading">알림 내역</h3><button type="button" id="noticeClose">닫기</button></div>
+<section id="noticeDetail" aria-live="polite"></section>
+<small>이 기기에 최근 50건 저장 · 최신순</small>
+<div id="noticeList"></div>
+<button id="noticeExample" type="button">시험 매수·매도 예시 보기</button>
+</dialog>
+
 <div class="flex"><div><div class="eyebrow">KRX &nbsp; / &nbsp; PAPER TRADING</div><h2>선행·후행 모니터</h2></div>
 <div class="tools"><select id="qday" aria-label="거래일"><option>첫 거래일 대기</option></select><select id="qscope" aria-label="성과 기간"><option value="day">당일</option><option value="all">선택일까지 누적</option></select><button id="reloadq">↻ 갱신</button></div></div>
 <div class="notice" id="healthq" role="status">수집 상태 확인 중</div>
@@ -252,7 +274,7 @@ header{top:54px}
 <p>안드로이드 Chrome 한 기기만 등록할 수 있습니다. 잠금 화면에도 모의매수·매도 종목과 수량, 매도 순손익과 거래 수익률이 표시됩니다. 매매 알림은 전략별 시작금 10만 원·1분 보유 기준으로 고정됩니다. 앱에서 바꾼 예산과 보유 시간은 이 기기의 모의 계산에만 적용됩니다. 푸시 주소와 구독 키는 비공개 저장하고 알림을 끄면 삭제합니다.</p>
 <div class="tools"><input id="push-pin" type="password" autocomplete="off" aria-label="개인 등록 코드" placeholder="개인 등록 코드 16자리" maxlength="16" style="width:180px"><button id="push-on" type="button">알림 켜기</button><button hidden id="push-test" type="button">시험 알림</button><button hidden id="push-off" type="button">알림 끄기</button></div>
 <p id="push-status" role="status">미등록 · 등록 코드를 다른 사람과 공유하지 마세요.</p></details>
-<script src="./abc-push.js" defer></script>
+<script src="./abc-push.js?v=2" defer></script>
 <div class="box vitals" id="vital"></div>
 <div class="split">
 <div class="box">

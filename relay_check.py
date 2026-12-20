@@ -38,7 +38,7 @@ async def check():
                 await route.fulfill(json=book,headers={"Access-Control-Allow-Origin":"*"})
             elif "data.json" in url:
                 await route.fulfill(json={"items":[]})
-            elif url.endswith("/abc-push.js"):
+            elif url.split("?")[0].endswith("/abc-push.js"):
                 await route.fulfill(body=Path("docs/abc-push.js").read_text(),content_type="application/javascript")
             elif url.startswith("http://localhost/"):
                 await route.fulfill(body=html,content_type="text/html")

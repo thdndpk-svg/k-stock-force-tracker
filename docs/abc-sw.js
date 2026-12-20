@@ -11,15 +11,28 @@ async function confirmReceipt(receipt,rx,shown){
   }catch{}
  }
 }
+const inbox='abc-paper-notices-v1';
+async function remember(n){
+ const cache=await caches.open(inbox);
+ const key=new URL('./.notice/'+n.id,self.registration.scope).href;
+ await cache.put(key,new Response(JSON.stringify(n),{headers:{'Content-Type':'application/json'}}));
+ const keys=await cache.keys();
+ await Promise.all(keys.slice(0,Math.max(0,keys.length-50)).map(k=>cache.delete(k)));
+}
 self.addEventListener('push',event=>{
  const rx=Date.now();
  let p={};
- try{p=event.data.json()}catch{}
+ try{p=event.data.json()||{}}catch{}
+ const n={id:crypto.randomUUID(),rx,title:String(p.title||'SB STOCK'),body:String(p.body||'ABC 모의검증 화면을 확인하세요.')};
+ event.waitUntil(remember(n).then(async()=>{
+  const windows=await self.clients.matchAll({type:'window'});
+  for(const w of windows)if(w.url.startsWith(self.registration.scope))w.postMessage({type:'abc-inbox'});
+ }).catch(()=>{}));
  event.waitUntil((async()=>{
   let shown=null;
   try{
-   await self.registration.showNotification(p.title||'SB STOCK',{
-    body:p.body||'ABC 모의검증 화면을 확인하세요.',tag:p.tag||'abc',lang:'ko',
+   await self.registration.showNotification(n.title,{
+    body:n.body,tag:p.tag||'abc',lang:'ko',data:{id:n.id,rx},
     vibrate:[180,100,180],renotify:true
    });
    shown=Date.now();
@@ -29,13 +42,22 @@ self.addEventListener('push',event=>{
  })());
 });
 self.addEventListener('notificationclick',event=>{
- event.notification.close();
+ const item=event.notification;
+ const n={id:item.data?.id||crypto.randomUUID(),rx:item.data?.rx||item.timestamp||Date.now(),title:item.title,body:item.body};
+ item.close();
  event.waitUntil((async()=>{
- const url=new URL('./#abc20',self.registration.scope).href;
- const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+ const target=new URL('./',self.registration.scope);
+ target.searchParams.set('abcNotice',n.id);
+ target.hash='abc20';
+ const [windows]=await Promise.all([self.clients.matchAll({type:'window',includeUncontrolled:true}),remember(n).catch(()=>{})]);
  const existing=windows.find(w=>w.url.startsWith(self.registration.scope));
- if(!existing)return self.clients.openWindow(url);
- await existing.focus();
- if(existing.url!==url)await existing.navigate(url);
+ if(existing){
+  try{
+   await existing.focus().catch(()=>{});
+   const next=await existing.navigate(target.href);
+   if(next)return;
+  }catch{}
+ }
+ await self.clients.openWindow(target.href);
  })());
 });
