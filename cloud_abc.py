@@ -385,7 +385,19 @@ async def feed(e,day,probe=False):
                         pending.remove(code)
                         ok=data.get("body",{}).get("rt_cd")=="0"
                         e.us.states[code]="체결 대기" if ok else "구독 거절"
-                        print("Futures",code,"acknowledged" if ok else "rejected",flush=True)
+                        reason=str(data["body"].get("msg1","")).upper()
+                        category=next((k for k,terms in {
+                            "virtual":["모의","VIRTUAL","PAPER","VTS"],
+                            "permission":["권한","신청","시세료","PERMISSION","ENTITLE","AUTHORIZ"],
+                            "symbol":["종목","SYMBOL","TR KEY","TR_KEY"],
+                            "limit":["초과","LIMIT","MAX"],
+                            "session":["시간","CLOSED"],
+                            "unsupported":["지원","INVALID TR","NOT FOUND","TR ID","TR_ID"]
+                        }.items() if any(term in reason for term in terms)),"other")
+                        error=str(data["body"].get("msg_cd",""))
+                        print("Futures",code,"acknowledged" if ok else "rejected",
+                              "virtual" if port==31000 else "real",category if not ok else "",
+                              error if error.isalnum() and len(error)<=12 else "",flush=True)
                 elif data.get("body",{}).get("rt_cd")!="0":
                     raise ValueError("subscription")
                 elif probe and data["header"]["tr_id"]==TR:
