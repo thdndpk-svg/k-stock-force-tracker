@@ -10,6 +10,9 @@ import cloud_abc as c
 
 async def check():
     await stream.probe()
+    public=await asyncio.to_thread(stream.push_request,{"op":"key"})
+    assert len(public["publicKey"])==87
+    print("Push server encryption check passed")
     topic = "realtime:check-" + secrets.token_hex(12)
     html = Path("docs/index.html").read_text().replace(stream.TOPIC, topic)
     # send() binds its default argument at import. Pass the test topic explicitly.
@@ -31,6 +34,8 @@ async def check():
                 await route.fulfill(json=book,headers={"Access-Control-Allow-Origin":"*"})
             elif "data.json" in url:
                 await route.fulfill(json={"items":[]})
+            elif url.endswith("/abc-push.js"):
+                await route.fulfill(body=Path("docs/abc-push.js").read_text(),content_type="application/javascript")
             elif url.startswith("http://localhost/"):
                 await route.fulfill(body=html,content_type="text/html")
             else:

@@ -31,6 +31,7 @@ class Relay:
         self.names=names
         self.base={}
         self.queue=asyncio.Queue(1)
+        self.outbox=asyncio.Queue(32)
 
     def sample(self,e,now):
         from cryptography.hazmat.primitives.asymmetric import ec,utils
@@ -48,7 +49,24 @@ class Relay:
         sig=self.key.sign(msg.encode(),ec.ECDSA(hashes.SHA256()))
         r,s=utils.decode_dss_signature(sig)
         if self.queue.full(): self.queue.get_nowait()
-        self.queue.put_nowait(dict(msg=msg,sig=enc(r.to_bytes(32,"big")+s.to_bytes(32,"big"))))
+        packet=dict(msg=msg,sig=enc(r.to_bytes(32,"big")+s.to_bytes(32,"big")))
+        self.queue.put_nowait(packet)
+        if any(t==now and {"A","C"}.intersection(kinds.split("+")) for t,_,kinds,_,_ in data["recent"]):
+            if self.outbox.full(): self.outbox.get_nowait()
+            self.outbox.put_nowait((now,packet))
+
+    async def notify(self):
+        while True:
+            sec,packet=await self.outbox.get()
+            for i in range(2):
+                if time.time()-sec>10: break
+                try:
+                    result=await asyncio.to_thread(push_request,dict(op="signal",**packet))
+                    print("ABC push",result.get("state"),result.get("count",0),flush=True)
+                    break
+                except Exception as exc:
+                    print("Push unavailable",type(exc).__name__,flush=True)
+                    await asyncio.sleep(.5)
 
     async def run(self):
         from websockets.asyncio.client import connect
@@ -104,3 +122,13 @@ async def probe():
                 if data.get("payload",{}).get("payload",{}).get("test")==nonce:
                     print("ABC relay loopback passed")
                     return
+
+def push_request(body):
+    import http.client
+    conn=http.client.HTTPSConnection("glrztfhxrwrsljhibaps.supabase.co",timeout=8)
+    try:
+        conn.request("POST","/functions/v1/abc-push",json.dumps(body),{"Content-Type":"application/json"})
+        response=conn.getresponse()
+        if response.status!=200: raise RuntimeError(f"Push HTTP {response.status}")
+        return json.loads(response.read())
+    finally: conn.close()

@@ -190,6 +190,12 @@ header{top:54px}
 <div class="notice" id="healthq" role="status">수집 상태 확인 중</div>
 <div id="livebar" hidden style="padding:12px;background:#112838;border-radius:10px;margin-top:10px"><div class="flex"><b id="livestatus"></b><button id="livechoice">실시간 보기</button></div><div id="livealert" aria-live="polite"></div><small>중계 시간은 서버 전송부터 기기 수신까지의 추정치입니다. 성과와 아래 체결 건수는 저장 시점 기준입니다.</small></div>
 <details id="timingq" class="notice"><summary id="timelast">이 기기의 A·C 신호 표시 시간 · 첫 측정 대기</summary><div id="timeparts"></div><small>12월 21일 · 앱 상단 신호가 화면에 보일 때만 측정합니다. 직전 1초 표본보다 대장주가 0.1% 이상 오른 첫 체결의 거래소 시각은 초 단위입니다. 두 번째 화면 갱신 직전까지의 추정치이며 기기 시계 차이가 포함됩니다. 기록은 이 브라우저에만 저장됩니다.</small><p id="timelist"></p></details>
+<details class="notice" id="push-settings" style="background:#122338;border:1px solid #27516a;padding:10px 13px;border-radius:10px">
+<summary style="color:#56e7cc;font-weight:700">🔔 잠금 화면 알림 · A형 / C형</summary>
+<p>안드로이드 Chrome 한 기기만 등록할 수 있습니다. 화면이 꺼져 있어도 종목명과 모의 신호가 표시됩니다. 푸시 주소와 구독 키는 비공개 저장하고 알림을 끄면 삭제합니다.</p>
+<div class="tools"><input id="push-pin" type="password" autocomplete="off" aria-label="개인 등록 코드" placeholder="개인 등록 코드 16자리" maxlength="16" style="width:180px"><button id="push-on" type="button">알림 켜기</button><button hidden id="push-test" type="button">시험 알림</button><button hidden id="push-off" type="button">알림 끄기</button></div>
+<p id="push-status" role="status">미등록 · 등록 코드를 다른 사람과 공유하지 마세요.</p></details>
+<script src="./abc-push.js" defer></script>
 <div class="box vitals" id="vital"></div>
 <div class="split">
 <div class="box">

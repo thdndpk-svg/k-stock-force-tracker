@@ -422,13 +422,14 @@ async def session(day,part):
     await asyncio.sleep(max(0,start-15-time.time()))
     e=Engine(start,end)
     reader=asyncio.create_task(reconnect(e,day))
-    relay=sender=writer=None
+    relay=sender=writer=notifier=None
     try:
         import abc_stream
         url=abc_stream.endpoint()
         if url:
             relay=abc_stream.Relay(url,day,list(NAMES))
             sender=asyncio.create_task(relay.run())
+            notifier=asyncio.create_task(relay.notify())
     except Exception as exc:
         print("Relay disabled",type(exc).__name__)
 
@@ -457,6 +458,7 @@ async def session(day,part):
         await asyncio.sleep(max(.01,now+1.01-time.time()))
     tasks=[reader]+([sender] if sender else [])
     if watcher: tasks.append(watcher)
+    if notifier: tasks.append(notifier)
     for task in tasks: task.cancel()
     await asyncio.gather(*tasks,return_exceptions=True)
     if writer: await writer

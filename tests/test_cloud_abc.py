@@ -124,3 +124,13 @@ class CloudTest(unittest.TestCase):
         self.assertEqual(e.signal_times[(11,0)],[11,0,10,10250,11125])
         e.sample(22)
         self.assertFalse(e.signal_times)
+
+    def test_push_filter(self):
+        import abc_stream,importlib.util
+        if not importlib.util.find_spec('cryptography'): self.skipTest('relay dependency absent')
+        e=c.Engine(0,220)
+        r=abc_stream.Relay('test',c.DAYS[0],list(c.NAMES))
+        for t,k,n in [(1,'B',0),(2,'A',1),(3,'A+B+C',2),(4,'B+C',3),(5,'B',3)]:
+            e.recent.append([t,'반도체',k,'삼성전자','SK하이닉스'])
+            r.sample(e,t)
+            self.assertEqual(r.outbox.qsize(),n)
