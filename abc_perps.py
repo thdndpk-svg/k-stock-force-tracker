@@ -3,10 +3,19 @@ import asyncio
 import json
 import math
 import time
+from urllib.request import Request,urlopen
 from collections import deque,Counter
 
 BOOKS={'xyz:XYZ100':'XYZ100','xyz:SP500':'SP500'}
 URL='wss://api.hyperliquid.xyz/ws'
+
+def snapshot(k):
+    req=Request('https://api.hyperliquid.xyz/info',json.dumps({'type':'l2Book','coin':k}).encode(),
+                headers={'Content-Type':'application/json','User-Agent':'ABC20/1.0'})
+    with urlopen(req,timeout=4) as resp:
+        data=json.loads(resp.read(65536))
+    if data['coin']!=k:raise ValueError
+    return {'channel':'l2Book','data':data}
 
 class Perps:
     def __init__(self):
@@ -79,13 +88,34 @@ class Perps:
                     self.ingest(msg,now)
                 if now-min(last.values())>40:raise TimeoutError('missing book')
 
+    async def poll_idle(self,k,end):
+        delay=1
+        while time.time()<end:
+            await asyncio.sleep(delay)
+            q=self.series[k]
+            if q and time.time()-q[-1][0]<1.25:continue
+            try:
+                msg=await asyncio.to_thread(snapshot,k)
+                self.ingest(msg,time.time())
+                delay=1
+            except Exception:
+                delay=min(30,delay*2)
+
     async def run(self,end):
+        tasks=[asyncio.create_task(self.poll_idle(k,end)) for k in BOOKS]
+        try:
+            await self.reconnect(end)
+        finally:
+            for task in tasks:task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
+
+    async def reconnect(self,end):
         while time.time()<end:
             try:await self.stream(end)
             except Exception as err:
                 print('Perpetual feed retry',type(err).__name__,flush=True)
-                self.clear()
-                self.state={k:'재연결 중' for k in BOOKS}
+                for k in BOOKS:
+                    if not self.series[k]:self.state[k]='재연결 중'
                 await asyncio.sleep(10)
 
 async def probe():
