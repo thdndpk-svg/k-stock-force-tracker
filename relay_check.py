@@ -27,6 +27,7 @@ async def check():
         day = c.DAYS[0]
         relay = stream.Relay(stream.endpoint(),day,list(c.NAMES))
         e = c.Engine(now-90,now+90)
+        e.lab.seed=c.lab15.seed_for({},day,"am",c.DAYS)
         e.budget.signal(now-57,"005930","AC")
         e.budget.trade("005930",now-56,9000)
         seen_buy=False
@@ -67,9 +68,12 @@ async def check():
             if (seen_buy and "매도 " in trades and "실현 +" in cards and "● 실시간" in await page.inner_text("#budgetState") and "실시간" in await page.inner_text("#modeq") and
                 "삼성전자" in await page.inner_text("#livealert") and
                 "수집기 수신" in await page.inner_text("#timelast") and
-                "+" in await page.inner_text("#legendq")):
+                "+" in await page.inner_text("#legendq") and
+                await page.locator("#labGrid button").count()==15 and
+                "실시간" in await page.inner_text("#labSource") and
+                "+" in await page.inner_text("#labA1")):
                 print("Paper exit visible within %.3fs of test broadcast" % (time.monotonic()-sent_at[e.budget.rows[0][5][0][0]]),flush=True)
-                print("PASS mobile chart, alert, paper entry, valuation and exit through Supabase",flush=True)
+                print("PASS mobile chart, alert, paper entry, valuation, exit and 15 strategy cells through Supabase",flush=True)
                 await browser.close()
                 return
         raise RuntimeError("Mobile chart did not receive verified frames")

@@ -7,6 +7,7 @@ import asyncio
 import abc_overseas as overseas
 import us_watch
 import abc_budget
+import abc_exit_lab as lab15
 from abc_perps import Perps
 import json
 import os
@@ -53,7 +54,7 @@ def window(day, part):
     return midnight+60*a,midnight+60*b
 
 
-def ticks(raw, day, with_change=False,extra=()):
+def ticks(raw, day, with_change=False,extra=(),with_flow=False):
     fields = raw.split("|",3)
     if len(fields)!=4 or fields[:2]!=["0",TR] or not fields[2].isdigit():
         return
@@ -71,7 +72,7 @@ def ticks(raw, day, with_change=False,extra=()):
             when=int(datetime.strptime(day+r[1],"%Y-%m-%d%H%M%S").replace(tzinfo=KST).timestamp())
             price,volume=int(r[2]),int(r[13])
             if price>0 and volume>0:
-                yield (r[0],when,price,volume)+((r[3] in ("3","4","5"),) if with_change else ())
+                yield (r[0],when,price,volume)+((r[3] in ("3","4","5"),) if with_change else ())+((lab15.fields(r),) if with_flow else ())
         except ValueError:
             continue
 
@@ -115,6 +116,7 @@ class Engine:
         self.latest={}
         self.us=overseas.Context()
         self.budget=abc_budget.Tape(end,NAMES,PAIRS,MINS)
+        self.lab=self.budget.lab=lab15.Lab(end,PAIRS)
         self.equities=us_watch.Tape()
         self.perps=Perps()
         self.series={s:deque(maxlen=121) for s,*_ in PAIRS}
@@ -138,6 +140,7 @@ class Engine:
 
     def reset(self):
         self.latest.clear()
+        self.lab.history.clear()
         self.budget.last_extra.clear()
         for h in self.budget.hist.values():h.clear()
         self.us.clear()
@@ -148,17 +151,22 @@ class Engine:
         self.active.clear()
         self.open.clear()
 
-    def trade(self,code,when,price,vol,receipt,flat=False):
+    def record_paper(self,code,when,price,flow):
+        try:self.lab.tick(code,when,price,flow)
+        except Exception:self.lab.errors+=1
+        self.budget.trade(code,when,price)
+
+    def trade(self,code,when,price,vol,receipt,flat=False,flow=None):
         if not self.begin<=when<self.end or not 0<=receipt-when<=3: return
         if code in self.budget.extra:
             prev=self.budget.last_extra.get(code)
             if prev and (vol<=prev[2] or when<prev[0]):return
             self.budget.last_extra[code]=(when,price,vol)
-            self.budget.trade(code,when,price)
+            self.record_paper(code,when,price,flow)
             return
         old=self.latest.get(code)
         if old and (vol<=old[2] or when<old[0]): return
-        self.budget.trade(code,when,price)
+        self.record_paper(code,when,price,flow)
         self.us.flat[code]=flat
         self.receipts[code]=int(receipt*1000)
         base=self.baseline.get(code)
@@ -363,12 +371,22 @@ def publish(day,part,result,closed):
     book=json.loads(base64.b64decode(old["content"])) if old else {}
     if book.get(day,{}).get("parts",{}).get(part,{}).get("closed"):
         return
+    seed=None
+    raw_lab=result.pop('_lab15',None)
+    if raw_lab is not None:
+        try:
+            seed=lab15.seed_for(book,day,part,DAYS)
+            result['lab15']=dict(part=part,accounts=lab15.accounts(raw_lab['rows'],seed),
+                                 ticks=raw_lab['ticks'],valid=raw_lab['valid'],errors=raw_lab['errors'])
+        except Exception as err:
+            print('Exit comparison unavailable',type(err).__name__,flush=True)
     book_update(book,day,part,result,closed,int(time.time()))
     content=json.dumps(book,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
     body=dict(branch=BRANCH,message=f"ABC20 {day} {part} {'close' if closed else 'update'}",
               content=base64.b64encode(content).decode())
     if old: body["sha"]=old["sha"]
     request("api.github.com",url,body,auth,method="PUT")
+    return seed
 
 
 def separate():
@@ -462,8 +480,8 @@ async def feed(e,day,probe=False,futures_only=False):
                 elif raw.startswith("0|"+overseas.FTR+"|"):
                     e.us.feed(raw,time.time())
                 elif not futures_only:
-                    for code,when,price,vol,flat in ticks(raw,day,True,e.budget.extra):
-                        e.trade(code,when,price,vol,time.time(),flat)
+                    for code,when,price,vol,flat,flow in ticks(raw,day,True,e.budget.extra,True):
+                        e.trade(code,when,price,vol,time.time(),flat,flow)
 
 
 async def futures_reader(e,day):
@@ -563,6 +581,7 @@ async def session(day,part):
 
     def snapshot():
         data=e.result()
+        data['_lab15']=e.lab.snapshot()
         if relay: data["relay"]=relay.config
         return data
 
@@ -570,6 +589,11 @@ async def session(day,part):
     async def save_budget(closed):
         nonlocal last_budget
         payload=e.budget.result()
+        if closed:
+            # Independent audit of realized returns without adding raw quotes.
+            payload['exit15']=[[row[1],row[2],[
+                [x[0],x[1]*1000-row[4],x[2],x[3]] if x else None for x in row[5]
+            ]] for row in e.lab.rows]
         if payload==last_budget and not closed:return
         try:
             await asyncio.to_thread(abc_budget.publish,day,part,dict(payload,asof=e.last),closed,request,REPO,BRANCH)
@@ -579,7 +603,11 @@ async def session(day,part):
             if closed:raise
 
     async def save(data):
-        try: await asyncio.to_thread(publish,day,part,data,False)
+        try:
+            seed=await asyncio.to_thread(publish,day,part,data,False)
+            if seed is not None and seed!=e.lab.seed:
+                e.lab.seed=seed
+                e.lab.dirty=True
         except Exception as err: print("Snapshot unavailable",type(err).__name__)
         await save_budget(False)
 
@@ -608,7 +636,7 @@ async def session(day,part):
     result=snapshot()
     for attempt in range(3):
         try:
-            await asyncio.to_thread(publish,day,part,result,True)
+            await asyncio.to_thread(publish,day,part,dict(result),True)
             break
         except Exception:
             if attempt==2: raise

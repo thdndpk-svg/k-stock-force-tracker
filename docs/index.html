@@ -255,6 +255,33 @@ header{top:54px}
 #budgetBox .line{padding:7px 0;border-top:1px solid #254052;display:flex;gap:6px;flex-wrap:wrap;justify-content:space-between}
 @media(max-width:750px){#budgetCards{grid-template-columns:1fr}}
 </style>
+<style>
+#lab15{padding:14px;border:1px solid #285269;background:linear-gradient(135deg,#102435,#0b1625);margin:12px 0;border-radius:14px;line-height:1.55}
+#lab15 small,#lab15 summary{font-size:12px;color:#a6c5d8}
+#lab15 summary{color:#7ddbd1;cursor:pointer}
+#labGrid{display:grid;grid-template-columns:minmax(40px,.8fr) repeat(3,minmax(0,1fr));gap:5px;align-items:stretch;margin:10px 0;font-size:13px;font-variant-numeric:tabular-nums}
+#labGrid span{align-self:center}
+#labGrid button{background:#152639;border:1px solid #263c53;border-radius:9px;padding:8px 1px;white-space:normal;color:#eee;line-height:1.55;font-size:14px;height:auto;overflow-wrap:anywhere}
+#labGrid button[aria-pressed=true]{border-color:#6ad6e8;box-shadow:inset 0 0 0 1px #6ad6e8}
+#labGrid button small{display:block;font-size:11px}
+#labInfo{padding:10px 12px;border-radius:10px;background:#081625;color:#c8e1ef;margin-bottom:8px;font-size:13px;overflow-wrap:anywhere}
+@media(max-width:420px){#lab15{padding:9px}#labGrid{gap:3px;font-size:11px}#labGrid button{font-size:12px}#labGrid button small{font-size:10px}}
+</style>
+<div id="lab15">
+<div class="flex"><h3>매도 전략 비교</h3><small>15개 독립 모의계좌 · 각 10만 원</small></div>
+<small id="labSource">첫 장중 데이터 대기</small>
+<div id="labGrid"></div>
+<small>실현 수익률 · 순이익 건수 / 매도 건수　·　⚠ 자료 부족</small>
+<div id="labInfo"></div>
+<details><summary>매도 조건과 계산 방법</summary>
+<small>기존 ABC 진입 신호를 공유합니다. 한 번에 한 종목만 보유하며 비용 0.30% 포함 정수 수량으로 계산합니다. 미매도 평가는 제외하고 잔액을 다음 구간으로 이월합니다. 아래 예산 설정과 푸시 조건은 독립적입니다.<br>
+① 시간형　매수 1분 뒤 첫 체결<br>
+② 목표형　비용 포함 순수익률 +2% 또는 −1% 도달<br>
+③ 추적형　매수 후 최고가에서 0.5% 하락<br>
+④ 수급형　매수 10초 뒤부터 최근 약 10초간 매수 체결량이 매도량의 80% 미만이고 체결강도가 100 미만이거나 이전보다 하락하며, 최우선 매수 잔량이 매도 잔량보다 적고 주가도 하락할 때<br>
+⑤ 종합형　수급형 조건, 순손실 1%, 비용 회수 후 고점 대비 0.5% 하락, 또는 선행주 약 10초간 0.2% 하락과 후발주 고점 이탈 중 하나 충족<br>
+②~⑤는 조건 충족 다음 초부터 첫 체결에 매도합니다. 최대 10분 또는 수집 종료 15초 전부터 첫 체결로 정리합니다. 자료 누락 시 해당 조건은 보류합니다. 매도가 없으면 이월을 보류합니다. 거래량과 호가 잔량은 장중 수급 지표이며 투자자별 순매수와 구분합니다.</small></details>
+</div>
 <div class="box" id="budgetBox">
 <div class="flex"><h3>내 예산으로 자동 모의투자</h3><small>실주문 없음 · 원 단위</small></div>
 <form id="budgetForm"><label for="budgetCash">시작금</label><input id="budgetCash" type="number" inputmode="numeric" min="1" max="10000000000" step="1" required value="100000"><span>원</span><button>적용</button>
@@ -931,10 +958,56 @@ function linkQ(){
  }catch{}
  };
 }
+const exitLabels=['시간형','목표형','추적형','수급형','종합형'];
+const why15={time:'1분',limit:'시간 한도',stop:'손절',target:'목표',trail:'고점 이탈',flow:'수급 약화',leader:'선행주 하락'};
+let labPick='A1',labSig='';
+const labKeys=exitLabels.flatMap((_,i)=>['A','B','C'].map(k=>k+(i+1)));
+$('labGrid').innerHTML='<span>매도</span>'+['A','B','C'].map((k,i)=>'<b style="text-align:center;color:'+colors[i]+'">'+k+'형</b>').join('')+
+ labKeys.map((k,i)=>(i%3?'':'<span>'+exitLabels[i/3]+'</span>')+'<button type="button" aria-label="'+k[0]+'형 '+exitLabels[+k[1]-1]+'" id="lab'+k+'"></button>').join('');
+for(const k of labKeys)$('lab'+k).onclick=()=>{labPick=k;paintLab()};
+function paintLab(){
+ const day=$('qday').value,all=$('qscope').value==='all',d=current();
+ const live=freshQ()&&packet.day===day&&packet.lab15&&!d?.closed?packet.lab15:null;
+ const days=Object.keys(book).filter(x=>x<=day&&(all||x===day)).sort();
+ const sig=[day,all,labPick,d?.published,live?packet.sec:0].join('|');
+ if(labSig===sig)return;
+ labSig=sig;
+ const parts=[];
+ let incomplete=all&&d?.ordinal>days.length;
+ for(const date of days){
+  for(const slot of ['am','pm']){
+   const rec=book[date].parts?.[slot];
+   const row=date===day&&live?.part===slot&&!rec?.closed?live:rec?.data?.lab15;
+   if(row)parts.push(row);
+   if((rec&&!row)||(!rec&&(slot==='am'||date<day))||row?.errors)incomplete=true;
+  }
+ }
+ const ticks=parts.reduce((s,r)=>s+r.ticks,0),valid=parts.reduce((s,r)=>s+r.valid,0);
+ $('labSource').textContent=(live?'● 실시간 '+tm(packet.sec):parts.length?'저장 '+tm(d.published):'수집 대기')+' · '+(all?'누적':'당일')+' · 수급 자료 '+(ticks?(valid*100/ticks).toFixed(1)+'%':'—')+(incomplete?' · 일부 누락':'');
+ for(const k of labKeys){
+  const b=$('lab'+k),rows=parts.map(p=>p.accounts[k]);
+  const ready=rows.length&&!incomplete&&rows.every((a,i)=>a&&(!i||a.start===rows[i-1].balance));
+  b.setAttribute('aria-pressed',String(k===labPick));
+  if(!ready){
+   b.textContent='—';
+   if(k===labPick)$('labInfo').textContent=parts.length?'자료 누락 또는 직전 구간 미청산으로 집계를 보류합니다.':'장중 데이터 대기 · 칸을 누르면 매도 사유와 손익이 표시됩니다.';
+   continue;
+  }
+  const sum=x=>rows.reduce((s,a)=>s+a[x],0),n=sum('n'),w=sum('wins'),a=rows.at(-1);
+  const gain=a.balance-rows[0].start,gaps=sum('gaps'),bad=gaps||(+k[1]>=4&&ticks&&!valid);
+  const label=k[0]+'형 · '+exitLabels[+k[1]-1];
+  const main=n?pc(gain/rows[0].start):'—';
+  b.innerHTML='<b style="color:'+(gain>0?'#5ee4bf':gain<0?'#ff9094':'#c7d6e6')+'">'+main+'</b><small>'+(bad?'⚠ ':'')+(a.held?'보유 ':'')+w+' / '+n+'</small>';
+  if(k!==labPick)continue;
+  const why=Object.keys(why15).map(r=>[why15[r],rows.reduce((s,y)=>s+(y.reasons[r]||0),0)]).filter(x=>x[1]).map(x=>x.join(' ')+'건').join(' · ');
+  $('labInfo').textContent=label+'　'+(n?'실현 '+profitQ(gain)+' · 승률 '+pc(w/n).replace('+',''):'매도 없음')+' · 정산 잔고 '+wonQ(a.balance)+(a.held?' · '+a.held[0]+' '+a.held[1]+'주 미청산':'')+' · 예산 초과 '+sum('blocked')+'건'+(why?' ｜ '+why:'')+(bad?' ｜ 수급·선행 자료 확인 필요 · 누락 포함 '+gaps+'건':'');
+ }
+}
 function updateQ(){
  linkQ();
  if(sock&&Date.now()-lastRx>13000){disconnectQ();nextTry=Date.now()+2000}
  if(watching()){watchPaint();return}
+ if(activeQ())paintLab();
  const d=current(),ok=!!freshQ(),f=packet;
  $('livebar').hidden=!d?.relay||d.closed||d!==book[latest()];
  $('livebar').style.color=ok?colors[0]:colors[2];
@@ -1231,7 +1304,7 @@ $('sectorq').onchange=e=>{replay=0;sector=e.target.value;hover=null;draw();tiles
 controls('ranges',[3,5,15],range,v=>{range=v;draw();tiles()});
 controls('mins',[1,3,5,10],minute,v=>{minute=v;performance()});
 $('playq').onclick=()=>{liveMode=false;if(current())replay=replay?0:2;else playing=!playing;updateQ();draw();tiles()};
-$('reloadq').onclick=refreshQ;$('qday').onchange=()=>{replay=0;renderQ()};$('qscope').onchange=()=>{performance();showBudget()};
+$('reloadq').onclick=refreshQ;$('qday').onchange=()=>{replay=0;renderQ()};$('qscope').onchange=()=>{performance();showBudget();paintLab()};
 $('plotq').onpointermove=e=>{hover=e.offsetX;draw()};$('plotq').onpointerleave=()=>{hover=null;draw()};
 window.addEventListener('resize',draw);window.addEventListener('hashchange',route);
 document.addEventListener('visibilitychange',()=>{updateQ();refreshQ()});

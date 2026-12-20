@@ -27,6 +27,7 @@ def discover(names,sectors):
 class Tape:
     def __init__(self,end,names,pairs,mins):
         self.end,self.mins=end,mins
+        self.lab=None
         self.symbols={code:(names[code],s) for s,a,b in pairs for code in (a,b)}
         self.leaders={s:a for s,a,b in pairs}
         self.extra={}
@@ -62,6 +63,9 @@ class Tape:
                 if t-row[0]<=5:
                     self.revision+=1
                     row[3],row[4]=t,p*1003
+                    if self.lab is not None:
+                        try:self.lab.enter(row,self.symbols[code][1])
+                        except Exception:self.lab.errors+=1
                 continue
             for i,m in enumerate(self.mins):
                 if row[5][i] is None and t>=row[3]+60*m:
