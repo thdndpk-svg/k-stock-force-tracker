@@ -41,6 +41,14 @@ class OverseasTest(unittest.TestCase):
             self.assertEqual(e.count['A'],1)
             self.assertEqual(e.count['C'],1)
 
+    def test_fallback(self):
+        e=signal(delay=600)
+        self.assertEqual(e.recent[0][-1],"마이크론 · 미국 반응")
+        self.assertEqual(signal(False).recent[0][-1],"")
+        self.assertEqual(signal(active=False).recent[0][-1],"")
+        with patch.dict("os.environ",{"KIS_FUTURES_APP_KEY":"test","KIS_FUTURES_APP_SECRET":"test"}):
+            self.assertTrue(c.separate())
+
     def test_reconnect(self):
         e=signal()
         self.assertIsNone(e.us.move('NQH27',T+4))

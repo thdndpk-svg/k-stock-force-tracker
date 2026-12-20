@@ -98,8 +98,8 @@ class Context:
         return ' · '.join(['미국 자료 대기' if self.active is None else '미국 후보 '+str(len(set(self.active)&set(names)))+'종목',*parts])
 
     def match(self,code,h,index,now):
-        if self.disabled or not self.active or code not in self.active or len(h)<121:return ''
+        if not self.active or code not in self.active or len(h)<121:return ''
         if not self.flat.get(code) or h[-1][index]>h[-61][index]:return ''
         up=[k[:2] for k in CONTRACTS if (self.move(k,now) or 0)>=.05]
-        if not up:return ''
+        if not up or self.disabled:return self.active[code][0]+' · 미국 반응'
         return self.active[code][0]+' · '+'/'.join(up)+' 선물↑'

@@ -200,7 +200,7 @@ class Engine:
         events=[(now,s,a,b,k) for (s,a,b),k in alerts.items()]
         for _,s,a,b,k in events:
             reason=self.us.match(b,self.series[s],list(NAMES).index(b)%2,now) if "A" in k or "C" in k else ""
-            if reason:
+            if reason.endswith("선물↑"):
                 self.count["X"]+=1
                 self.open.append(dict(kind="X",code=b,signal=now,done=set()))
             self.recent.append((now,s,"+".join(k),NAMES[a],NAMES[b],reason))
@@ -338,11 +338,18 @@ def publish(day,part,result,closed):
     request("api.github.com",url,body,auth,method="PUT")
 
 
-def approval():
+def separate():
+    return bool(os.getenv("KIS_FUTURES_APP_KEY") and os.getenv("KIS_FUTURES_APP_SECRET"))
+
+
+def approval(futures_only=False):
     virtual=os.getenv("KIS_VIRTUAL","true").lower()
     if virtual not in ("true","false","1","0","yes","no"): raise ValueError("server")
     paper=virtual in ("true","1","yes")
     key,secret=os.environ["KIS_APP_KEY"],os.environ["KIS_APP_SECRET"]
+    if futures_only:
+        paper=False
+        key,secret=os.environ["KIS_FUTURES_APP_KEY"],os.environ["KIS_FUTURES_APP_SECRET"]
     if not key or not secret: raise ValueError("configuration")
     host="openapivts.koreainvestment.com" if paper else "openapi.koreainvestment.com"
     token=request(host,"/oauth2/Approval",dict(grant_type="client_credentials",appkey=key,
@@ -351,21 +358,22 @@ def approval():
     return token,31000 if paper else 21000
 
 
-async def feed(e,day,probe=False):
+async def feed(e,day,probe=False,futures_only=False):
     from websockets.asyncio.client import connect
-    token,port=await asyncio.to_thread(approval)
+    token,port=await asyncio.to_thread(approval,futures_only)
     async with connect(f"ws://ops.koreainvestment.com:{port}/tryitout",open_timeout=12,
                        close_timeout=2,ping_interval=None,proxy=None) as ws:
-        for code in list(NAMES)[:1 if probe else 18]:
+        for code in ([] if futures_only else list(NAMES)[:1 if probe else 18]):
             msg={"header":{"approval_key":token,"custtype":"P","tr_type":"1","content-type":"utf-8"},
                  "body":{"input":{"tr_id":TR,"tr_key":code}}}
             await ws.send(json.dumps(msg))
             await asyncio.sleep(.08)
         pending=set()
-        kr_ack=False
-        if not e.us.disabled:
+        kr_ack=futures_only
+        if futures_only or (not separate() and not e.us.disabled):
             for code in overseas.CONTRACTS:
-                msg["body"]["input"]={"tr_id":overseas.FTR,"tr_key":code}
+                msg={"header":{"approval_key":token,"custtype":"P","tr_type":"1","content-type":"utf-8"},
+                     "body":{"input":{"tr_id":overseas.FTR,"tr_key":code}}}
                 await ws.send(json.dumps(msg))
                 pending.add(code)
                 await asyncio.sleep(.12)
@@ -407,9 +415,21 @@ async def feed(e,day,probe=False):
             elif not probe:
                 if raw.startswith("0|"+overseas.FTR+"|"):
                     e.us.feed(raw,time.time())
-                else:
+                elif not futures_only:
                     for code,when,price,vol,flat in ticks(raw,day,True):
                         e.trade(code,when,price,vol,time.time(),flat)
+
+
+async def futures_reader(e,day):
+    while time.time()<e.end:
+        try:
+            await feed(e,day,futures_only=True)
+        except Exception as err:
+            print("Futures connection unavailable",type(err).__name__,flush=True)
+            for key,q in e.us.quotes.items():
+                q.clear()
+                e.us.states[key]="재연결 대기"
+            await asyncio.sleep(65)
 
 
 async def reconnect(e,day):
@@ -418,7 +438,7 @@ async def reconnect(e,day):
             await feed(e,day)
         except Exception as err:
             print("Feed unavailable",type(err).__name__,flush=True)
-            if not e.received:e.us.disabled=True
+            if not e.received and not separate():e.us.disabled=True
             e.reset()
             e.reconnects+=1
             await asyncio.sleep(65)
@@ -468,6 +488,7 @@ async def session(day,part):
     await asyncio.sleep(max(0,start-15-time.time()))
     e=Engine(start,end)
     context=asyncio.create_task(overseas.refresh(e.us,day,end))
+    market=asyncio.create_task(futures_reader(e,day)) if separate() else None
     reader=asyncio.create_task(reconnect(e,day))
     relay=sender=writer=notifier=None
     try:
@@ -504,6 +525,7 @@ async def session(day,part):
             next_save=now+45
         await asyncio.sleep(max(.01,now+1.01-time.time()))
     tasks=[reader,context]+([sender] if sender else [])
+    if market: tasks.append(market)
     if watcher: tasks.append(watcher)
     if notifier: tasks.append(notifier)
     for task in tasks: task.cancel()
@@ -532,6 +554,9 @@ def main():
     if command=="probe":
         check=Engine(0,now+70)
         asyncio.run(asyncio.wait_for(feed(check,day,True),70))
+        if separate():
+            try:asyncio.run(asyncio.wait_for(feed(check,day,True,True),20))
+            except Exception as err:print("Futures probe unavailable",type(err).__name__)
         report=check.us.status(now,NAMES)
         print("Subscription probe",report)
         if os.getenv("GITHUB_STEP_SUMMARY"):

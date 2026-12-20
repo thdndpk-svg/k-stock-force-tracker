@@ -41,6 +41,8 @@ jobs:
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_FUTURES_APP_KEY: ${{ secrets.KIS_FUTURES_APP_KEY }}
+          KIS_FUTURES_APP_SECRET: ${{ secrets.KIS_FUTURES_APP_SECRET }}
           KIS_VIRTUAL: ${{ secrets.KIS_VIRTUAL || 'true' }}
         run: python3 cloud_abc.py probe
       - if: (github.event_name == 'push' || inputs.mode == 'probe') && hashFiles('abc_relay.json') != ''
@@ -67,6 +69,8 @@ jobs:
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_FUTURES_APP_KEY: ${{ secrets.KIS_FUTURES_APP_KEY }}
+          KIS_FUTURES_APP_SECRET: ${{ secrets.KIS_FUTURES_APP_SECRET }}
           KIS_VIRTUAL: ${{ secrets.KIS_VIRTUAL || 'true' }}
           GH_TOKEN: ${{ github.token }}
           DAY: ${{ needs.plan.outputs.day }}
@@ -93,6 +97,8 @@ jobs:
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_FUTURES_APP_KEY: ${{ secrets.KIS_FUTURES_APP_KEY }}
+          KIS_FUTURES_APP_SECRET: ${{ secrets.KIS_FUTURES_APP_SECRET }}
           KIS_VIRTUAL: ${{ secrets.KIS_VIRTUAL || 'true' }}
           GH_TOKEN: ${{ github.token }}
           DAY: ${{ needs.plan.outputs.day }}
