@@ -26,7 +26,11 @@ async def check():
         now = int(time.time())
         day = c.DAYS[0]
         relay = stream.Relay(stream.endpoint(),day,list(c.NAMES))
-        e = c.Engine(now-60,now+90)
+        e = c.Engine(now-90,now+90)
+        e.budget.signal(now-57,"005930","AC")
+        e.budget.trade("005930",now-56,9000)
+        seen_buy=False
+        sent_at={}
         book = c.book_update({},day,"am",dict(e.result(),relay=relay.config),False,now)
         async def fixture(route):
             url = route.request.url
@@ -51,15 +55,21 @@ async def check():
             e.recent=[(t,"반도체","A","삼성전자","SK하이닉스")]
             e.signal_times={(t,0):[t,0,t,t*1000,int(time.time()*1000)]}
             relay.sample(e,t)
+            sent_at[t]=time.monotonic()
             await stream.send(tx,"broadcast",dict(type="broadcast",event="frame",
                               payload=relay.queue.get_nowait()),"f",topic)
             await stream.reply(tx,"f")
-            await asyncio.sleep(.15)
-            if ("실시간" in await page.inner_text("#modeq") and
+            await asyncio.sleep(.25)
+            trades=await page.inner_text("#budgetTrades")
+            cards=await page.inner_text("#budgetCards")
+            if "● 실시간" in await page.inner_text("#budgetState") and "매수 " in trades and "보유 중" in trades and "평가 +" in cards:
+                seen_buy=True
+            if (seen_buy and "매도 " in trades and "실현 +" in cards and "● 실시간" in await page.inner_text("#budgetState") and "실시간" in await page.inner_text("#modeq") and
                 "삼성전자" in await page.inner_text("#livealert") and
                 "수집기 수신" in await page.inner_text("#timelast") and
                 "+" in await page.inner_text("#legendq")):
-                print("PASS mobile chart and alert through Supabase",flush=True)
+                print("Paper exit visible within %.3fs of test broadcast" % (time.monotonic()-sent_at[e.budget.rows[0][5][0][0]]),flush=True)
+                print("PASS mobile chart, alert, paper entry, valuation and exit through Supabase",flush=True)
                 await browser.close()
                 return
         raise RuntimeError("Mobile chart did not receive verified frames")

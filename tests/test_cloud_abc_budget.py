@@ -55,3 +55,20 @@ assert.equal(runAccount([part],'B',1,'').cash,100000);
 amount=30089;
 assert.equal(runAccount([part],'A',1,'').blocked,3);
 """],check=True)
+
+    def test_live_recovery_and_stale_marks(self):
+        import base64,json,zlib
+        t=c.Engine(0,800).budget
+        t.signal(1,'000660','AC')
+        t.trade('000660',2,30000)
+        first=t.frame(2,{'000660':(2,30000)})
+        self.assertEqual(first['marks']['000660-1'],[2,-90000])
+        self.assertNotIn('full',t.frame(3,{}))
+        self.assertFalse(t.frame(6,{'000660':(2,30000)})['marks'])
+        self.assertEqual(first['full'],t.frame(7,{})['full'])
+        t.trade('000660',62,31000)
+        out=t.frame(62,{})
+        self.assertGreater(out['rev'],first['rev'])
+        decoded=json.loads(zlib.decompress(base64.b64decode(out['full'])))
+        self.assertEqual(decoded['rows'][0][5][0],[62,910000])
+        self.assertEqual(set(decoded),{'rows','end','symbols'})

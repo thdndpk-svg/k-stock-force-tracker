@@ -533,6 +533,7 @@ async def session(day,part):
     if time.time()>=end: return
     await asyncio.sleep(max(0,start-15-time.time()))
     e=Engine(start,end)
+    e.budget.part=part
     e.budget.expand(await asyncio.to_thread(abc_budget.discover,NAMES,SECTORS))
     public=asyncio.create_task(e.perps.run(end))
     context=asyncio.create_task(overseas.refresh(e.us,day,end))
@@ -560,7 +561,7 @@ async def session(day,part):
         payload=e.budget.result()
         if payload==last_budget and not closed:return
         try:
-            await asyncio.to_thread(abc_budget.publish,day,part,payload,closed,request,REPO,BRANCH)
+            await asyncio.to_thread(abc_budget.publish,day,part,dict(payload,asof=e.last),closed,request,REPO,BRANCH)
             last_budget=payload
         except Exception as err:
             print("Budget save unavailable",type(err).__name__,flush=True)

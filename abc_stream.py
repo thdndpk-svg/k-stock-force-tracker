@@ -43,6 +43,11 @@ class Relay:
             changes.append(round(100*(item[1]/self.base.setdefault(code,item[1])-1),5))
         data=dict(day=self.day,sec=now,sent=int(time.time()*1000),tick=e.last_tick,
                   equities=e.equities.snapshot(now),perps=e.perps.status(time.time()),overseas=e.us.status(now,self.names),changes=changes,timing=list(e.signal_times.values()) if self.day=="2026-12-21" else [],recent=[r for r in e.recent if now-r[0]<=12])
+        if hasattr(e,'budget'):
+            try:
+                data['paper']=e.budget.frame(now,e.latest)
+            except Exception as exc:
+                print("Paper frame skipped",type(exc).__name__,flush=True)
         packet=self.sign(data)
         if self.queue.full(): self.queue.get_nowait()
         self.queue.put_nowait(packet)
