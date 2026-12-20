@@ -207,6 +207,11 @@ header{top:54px}
 <div id="statq" class="stats"></div>
 </div>
 <div class="box"><div class="flex"><h3>전략별 성과</h3><div class="eyebrow">A / B / C</div></div>
+<form id="fundform" style="margin-top:12px">
+<label for="fundq" class="dim">전략별 시작금 · 만원 단위</label>
+<div style="display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:8px;margin:5px 0">
+<input id="fundq" type="number" inputmode="numeric" min="1" max="1000000" step="1" value="1000" required style="background:#0b1421;color:white;border-color:#39516b;text-align:right;font-weight:bold" aria-label="전략별 시작금 만원"><span>만원</span><button type="submit">적용</button></div>
+<small id="fundlabel" role="status"></small></form>
 <div class="tools" id="mins" style="margin-top:12px"></div>
 <div id="strategies"></div><div class="notice" id="leadq"></div></div>
 </div>
@@ -216,7 +221,7 @@ header{top:54px}
 <div class="box"><div class="flex"><h3>업종별 적중률</h3><small id="sectorlabel"></small></div><div id="hitq"></div></div></div>
 <details class="box"><summary>수집 주기와 검증 기준 보기</summary><p class="dim">12월 21일 ~ 1월 20일 · 9개 업종 18개 고정 종목 · 실제 주문 없음. 체결을 1초 단위로 분석하고 차트는 5초 간격의 변동률을 표시합니다. 차트 기준점은 구간 내 첫 동시 관측값입니다. 당일 최신 15분만 보관하며 빈 구간은 연결하지 않습니다. 실시간 연결 시에는 1초 간격으로 변동률과 신규 신호를 수신합니다. 지연되면 저장된 차트로 복귀합니다. 약 45초마다 요약을 게시하고 화면은 20초마다 확인합니다. GitHub 지연이 생길 수 있습니다.</p>
 <p class="dim">A는 4초 선행 상관과 상승 조건, B는 상대가격 이탈과 평균회귀 속도, C는 두 조건의 결합입니다. 4초는 검증 가정입니다. 진단값은 최근 121초 표본을 사용합니다. Z는 두 번째 종목의 첫 번째 종목 대비 로그 가격비 이탈 정도입니다. 장중 11시 15분 수집 작업 전환 때 공백이 생길 수 있습니다.</p>
-<p class="dim">신호 다음 초부터 5초 이내 첫 체결과 각 목표 시각부터 15초 이내 첫 체결을 비교합니다. 적중률은 정산 중 상승 비율입니다. 순수익률은 왕복 0.30% 비용을 가정하며 모의 계좌는 겹치지 않은 거래만 재투자합니다. 낙폭은 청산 잔고 기준입니다. 미정산에는 체결 누락도 포함됩니다.</p></details>
+<p class="dim">신호 다음 초부터 5초 이내 첫 체결과 각 목표 시각부터 15초 이내 첫 체결을 비교합니다. 적중률은 정산 중 상승 비율입니다. 순수익률은 왕복 0.30% 비용을 가정하며 전략과 보유 시간마다 독립적으로 정산된 거래 중 시간이 겹치지 않는 거래에 잔고 전액을 재투자한 것으로 계산합니다. 원화 금액은 수익률 환산 추정치이며 정수 주식 수와 미실현 손익은 반영하지 않습니다. 시작금 변경은 이 브라우저의 표시 금액에만 적용됩니다. 매일 보고는 1,000만 원 기준입니다. 낙폭은 청산 잔고 기준입니다. 미정산에는 체결 누락도 포함됩니다.</p></details>
 </section>
 
 <header>
@@ -814,9 +819,27 @@ function health(){
  const state=!d?'첫 집계 대기 · 12월 21일 시작':d.closed?'집계 종료':t-d.today.last_tick>150?'체결 지연 또는 중단':'최근 집계 수신';
  $('healthq').innerHTML='<b>● '+state+'</b>　'+(d?'체결 '+tm(d.today.last_tick)+' · 게시 '+tm(d.published)+' KST · 재연결 '+d.today.reconnects+'회':'9개 업종 · 18종목 · 모의 전용')+(err?' · '+err:'');
 }
+const wonQ=n=>Math.round(n).toLocaleString('ko-KR')+'원';
+const profitQ=n=>(n>0?'+':'')+wonQ(n);
+let capitalQ=10000000;
+try{
+ const v=Number(localStorage.getItem('abc-initial-krw'));
+ if(Number.isInteger(v/10000)&&v>=10000&&v<=1e10)capitalQ=v;
+}catch{}
+$('fundq').value=capitalQ/10000;
+$('fundform').onsubmit=ev=>{
+ ev.preventDefault();
+ if(!$('fundq').checkValidity())return;
+ capitalQ=Number($('fundq').value)*10000;
+ try{localStorage.setItem('abc-initial-krw',String(capitalQ))}catch{}
+ performance();
+};
 function performance(){
  const day=$('qday').value,d=current(),t=d?.today,all=$('qscope').value==='all';
  const days=Object.keys(book).sort().filter(k=>k<=day&&(all||k===day)).map(k=>book[k].today);
+ const prior=Object.keys(book).sort().filter(k=>k<day).map(k=>book[k].today);
+ const gap=d&&(prior.length+1!==d.ordinal||prior.some(z=>!z.ready));
+ $('fundlabel').textContent='A · B · C 각각 '+wonQ(capitalQ)+' · 보유 시간별 독립 비교';
  const vals=[['거래일',d?d.ordinal+' / 20':'0 / 20'],['당일 체결',t?t.received.toLocaleString():'—'],['분석 가능',t?Math.floor(t.ready/60)+'분':'—'],['당일 전략 신호',t?ks.reduce((s,k)=>s+t.metrics[k+'1'].total,0)+'건':'—'],['마지막 체결',tm(t?.last_tick)]];
  $('vital').innerHTML=vals.map(([a,b])=>'<div><small>'+a+'</small><b>'+b+'</b></div>').join('');
  $('strategies').innerHTML=ks.map((k,i)=>{
@@ -825,9 +848,15 @@ function performance(){
  const r=date.metrics[k+minute];total+=r.total;n+=r.done;h+=r.hits;w+=r.wins;net+=r.net;
  dd=Math.min(dd,r.dd,b*r.low/peak-1);peak=Math.max(peak,b*r.high);b*=r.balance;tr+=r.trades;
  }
- return '<div class="strat"><div class="flex"><strong style="color:'+colors[i]+'">'+k+'　'+['선행·후행','평균회귀','결합'][i]+'</strong><strong>적중 '+rate(h,n)+'</strong></div><div class="bar"><i style="background:'+colors[i]+';width:'+(n?100*h/n:0)+'%"></i></div><div class="flex"><span>평균 순수익 '+pc(net/n)+'</span><span>계좌 '+pc(tr?b-1:NaN)+'</span></div><small>정산 '+(d?n+' / '+total:'—')+'　순수익 비율 '+rate(w,n)+'　낙폭 '+pc(tr?dd:NaN)+'</small></div>';
+ const start=all?capitalQ:prior.reduce((x,z)=>x*z.metrics[k+minute].balance,capitalQ);
+ const end=Math.round(start*b),delta=end-Math.round(start);
+ const valid=d&&t.ready>0;
+ const show=valid&&tr>0;
+ const money='<div class="flex" style="margin:8px 0 3px"><span>'+(all?'누적':'당일')+' 순손익</span><strong style="font-size:19px;color:'+(show&&delta!==0?(delta>0?'#49e4c3':'#ff9292'):'#afc2da')+'">'+(show?profitQ(delta):valid?'정산 거래 없음':'집계 대기')+'</strong></div>'+
+ '<div class="flex"><small>기초 '+(valid||!d?wonQ(start):'—')+'</small><span>정산 잔고 '+(valid?wonQ(end):'—')+'</span></div>';
+ return '<div class="strat"><div class="flex"><strong style="color:'+colors[i]+'">'+k+'　'+['선행·후행','평균회귀','결합'][i]+'</strong><strong>적중 '+rate(h,n)+'</strong></div><div class="bar"><i style="background:'+colors[i]+';width:'+(n?100*h/n:0)+'%"></i></div>'+money+'<div class="flex"><span>평균 순수익 '+pc(net/n)+'</span><span>계좌 '+pc(tr?b-1:NaN)+'</span></div><small>계좌 '+(d?tr+'건':'—')+' · 신호 정산 '+(d?n+' / '+total:'—')+'　순수익 비율 '+rate(w,n)+'　낙폭 '+pc(tr?dd:NaN)+'</small></div>';
  }).join('');
- $('leadq').textContent=(all?'누적':'당일')+' · '+minute+'분 기준 · 왕복 비용 0.30% 적용'+(all&&days.length<d?.ordinal?' · 누락일 있음':'');
+ $('leadq').textContent=(all?'누적':'당일')+' · '+minute+'분 기준 · 왕복 비용 0.30% 적용'+' · 전액 재투자 환산'+(gap?' · 누락된 날 제외':d&&!d.closed?' · 장중 잠정':'');
  $('sectorlabel').textContent=minute+'분 · 적중 / 정산';
  $('hitq').innerHTML=[['업종',...ks],...names.map(n=>[n,...ks.map(k=>{
  let h=0,c=0;for(const date of days){const r=date.sectors?.[n]?.[k+minute];if(r){h+=r[0];c+=r[1]}}
