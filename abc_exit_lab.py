@@ -105,15 +105,25 @@ class Lab:
     def snapshot(self):
         return dict(rows=copy.deepcopy(self.rows),ticks=self.total,valid=self.valid,errors=self.errors)
 
-    def live(self,part):
+    def live(self,part,now=None):
         if self.seed is None:return None
         if self.dirty:
-            self.cached=accounts(self.rows,self.seed)
+            self.basis={}
+            self.cached=accounts(self.rows,self.seed,self.basis)
             self.dirty=False
-        return dict(part=part,accounts=self.cached,ticks=self.total,valid=self.valid,errors=self.errors)
+        marks={}
+        if now is not None:
+            for key,unit in self.basis.items():
+                code,qty,entered=self.cached[key]['held']
+                history=self.history.get(code)
+                if history:
+                    t,price,_=history[-1]
+                    if entered<=t and 0<=now-t<=3:
+                        marks[key]=qty*(price*1000-unit)//1000
+        return dict(part=part,accounts=self.cached,ticks=self.total,valid=self.valid,errors=self.errors,marks=marks)
 
 
-def accounts(rows,seed):
+def accounts(rows,seed,basis=None):
     ordered=sorted(rows,key=lambda r:r[:3])
     result={}
     for key in KEYS:
@@ -133,6 +143,7 @@ def accounts(rows,seed):
             exit_row=exits[int(key[1])-1]
             if not exit_row:
                 held=[code,qty,ts]
+                if basis is not None:basis[key]=unit
                 break
             free,p,reason,gap=exit_row
             profit=qty*(p*1000-unit)//1000

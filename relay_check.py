@@ -70,6 +70,7 @@ async def check():
                 "수집기 수신" in await page.inner_text("#timelast") and
                 "+" in await page.inner_text("#legendq") and
                 await page.locator("#labGrid button").count()==15 and
+                "+" in await page.inner_text("#rankSummary") and
                 "실시간" in await page.inner_text("#labSource") and
                 "+" in await page.inner_text("#labA1")):
                 print("Paper exit visible within %.3fs of test broadcast" % (time.monotonic()-sent_at[e.budget.rows[0][5][0][0]]),flush=True)

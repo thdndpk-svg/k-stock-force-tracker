@@ -50,7 +50,7 @@ class Relay:
             except Exception as exc:
                 print("Paper frame skipped",type(exc).__name__,flush=True)
         if getattr(e,'lab',None) and e.lab.seed is not None:
-            try:data['lab15']=e.lab.live(e.budget.part)
+            try:data['lab15']=e.lab.live(e.budget.part,now)
             except Exception as exc:print('Exit comparison skipped',type(exc).__name__)
         packet=self.sign(data)
         if self.queue.full(): self.queue.get_nowait()

@@ -270,6 +270,29 @@ header{top:54px}
 <div id="lab15">
 <div class="flex"><h3>매도 전략 비교</h3><small>15개 독립 모의계좌 · 각 10만 원</small></div>
 <small id="labSource">첫 장중 데이터 대기</small>
+<style>
+#rankBox{margin:12px 0 18px;border-radius:14px;border:1px solid #365465;background:#0a1926;padding:12px;font-variant-numeric:tabular-nums}
+#rankBox .flex{gap:6px;flex-wrap:wrap}
+#rankBasis{padding:6px;background:#173244;color:#e0f6ff;border:1px solid #436579;border-radius:8px;max-width:100%}
+#rankSummary{margin:8px 0;color:#ffe09b;font-weight:700;font-size:14px}
+#rankRows button{display:grid;width:100%;grid-template-columns:29px 1fr auto;align-items:center;padding:8px 5px;gap:5px;text-align:left;white-space:normal;height:auto;font-size:14px;line-height:1.4;color:#eef6ff;background:transparent;border:0;border-top:1px solid #233d50;border-radius:0}
+#rankRows button[data-first=true]{background:linear-gradient(100deg,#3a3321,#162330);border-radius:8px}
+#rankRows button>strong{color:#eccc81;text-align:center}
+#rankRows button>span:last-child{text-align:right}
+#rankRows small{display:block;font-size:11px}
+#rankRows button[hidden],#rankToggle[hidden]{display:none}
+#rankToggle{width:100%;border:1px solid #345368;background:#112c3e;color:#a1e7ff;margin:7px 0;padding:8px;border-radius:8px}
+#rankNote{display:block;margin-top:5px}
+#labInfo{scroll-margin-top:90px}
+@media(max-width:420px){#rankBox{padding:8px}#rankRows button{font-size:13px;grid-template-columns:23px 1fr auto}}
+</style>
+<div id="rankBox">
+<div class="flex"><b>수익률 순위</b><select id="rankBasis" aria-label="수익률 순위 기준"><option value="total">평가손익 포함</option><option value="sold">실현손익만</option></select></div>
+<div id="rankSummary">첫 거래 대기</div>
+<div id="rankRows"></div>
+<button type="button" id="rankToggle" aria-expanded="false" hidden>전체 15개 보기</button>
+<small id="rankNote"></small>
+</div>
 <div id="labGrid"></div>
 <small>실현 수익률 · 순이익 건수 / 매도 건수　·　⚠ 자료 부족</small>
 <div id="labInfo"></div>
@@ -965,6 +988,44 @@ const labKeys=exitLabels.flatMap((_,i)=>['A','B','C'].map(k=>k+(i+1)));
 $('labGrid').innerHTML='<span>매도</span>'+['A','B','C'].map((k,i)=>'<b style="text-align:center;color:'+colors[i]+'">'+k+'형</b>').join('')+
  labKeys.map((k,i)=>(i%3?'':'<span>'+exitLabels[i/3]+'</span>')+'<button type="button" aria-label="'+k[0]+'형 '+exitLabels[+k[1]-1]+'" id="lab'+k+'"></button>').join('');
 for(const k of labKeys)$('lab'+k).onclick=()=>{labPick=k;paintLab()};
+let rankExpanded=false;
+const rankLabel=k=>k[0]+'형 · '+exitLabels[+k[1]-1];
+function rankAccounts(items){
+ const sorted=items.slice().sort((a,b)=>a.k.localeCompare(b.k));
+ const eligible=sorted.filter(x=>!x.reason).sort((a,b)=>b.gain*a.base-a.gain*b.base);
+ let rank=0;
+ eligible.forEach((x,i)=>{
+  const prev=eligible[i-1];
+  if(!i||prev.gain*x.base!==x.gain*prev.base)rank=i+1;
+  x.rank=rank;
+ });
+ return [...eligible,...sorted.filter(x=>x.reason)];
+}
+function paintRanks(items,live,all){
+ const sorted=rankAccounts(items),ranked=sorted.filter(x=>x.rank),first=ranked.filter(x=>x.rank===1);
+ const total=$('rankBasis').value==='total';
+ $('rankSummary').textContent=(all?'누적':'당일')+' · '+(first.length?(first.length>1?'공동 1위 '+first.length+'개':'1위 '+rankLabel(first[0].k))+'  '+pc(first[0].gain/first[0].base):'순위 대기');
+ const root=$('rankRows');
+ sorted.forEach((x,i)=>{
+  let b=root.children[i];
+  if(!b){
+   b=document.createElement('button');b.type='button';
+   b.onclick=()=>{labPick=b.dataset.key;paintLab();$('labInfo').scrollIntoView({block:'center'})};
+   root.append(b);
+  }
+  b.dataset.key=x.k;b.dataset.first=String(x.rank===1);
+  b.hidden=!rankExpanded&&i>=Math.min(3,ranked.length);
+  const color=x.gain>0?'#68ecc4':x.gain<0?'#ff98a6':'#d8ebf8';
+  const amount=x.reason?'<small>'+x.reason+'</small>':'<b style="color:'+color+'">'+pc(x.gain/x.base)+'</b><small>'+profitQ(x.gain)+'</small>';
+  b.innerHTML='<strong>'+(x.rank||'–')+'</strong><span>'+rankLabel(x.k)+'<small>'+(x.n==null?'집계 대기':'매도 '+x.n+'건'+(x.held?' · 보유 중':''))+'</small></span><span>'+amount+'</span>';
+ });
+ $('rankToggle').hidden=false;
+ $('rankToggle').textContent=rankExpanded?'상위 3개만 보기':'전체 15개 보기 · 순위 집계 '+ranked.length+'개';
+ $('rankToggle').setAttribute('aria-expanded',String(rankExpanded));
+ $('rankNote').textContent=(total?'실현 + 보유 평가 · 3초 이내 체결 기준':'매도 완료 손익 기준')+' · 비용 반영'+(!live&&total?' · 미청산 순위 보류':'')+' · 미거래와 자료 부족은 제외';
+}
+$('rankBasis').onchange=()=>{labSig='';paintLab()};
+$('rankToggle').onclick=()=>{rankExpanded=!rankExpanded;labSig='';paintLab()};
 function paintLab(){
  const day=$('qday').value,all=$('qscope').value==='all',d=current();
  const live=freshQ()&&packet.day===day&&packet.lab15&&!d?.closed?packet.lab15:null;
@@ -984,24 +1045,31 @@ function paintLab(){
  }
  const ticks=parts.reduce((s,r)=>s+r.ticks,0),valid=parts.reduce((s,r)=>s+r.valid,0);
  $('labSource').textContent=(live?'● 실시간 '+tm(packet.sec):parts.length?'저장 '+tm(d.published):'수집 대기')+' · '+(all?'누적':'당일')+' · 수급 자료 '+(ticks?(valid*100/ticks).toFixed(1)+'%':'—')+(incomplete?' · 일부 누락':'');
+ const ranking=[],total=$('rankBasis').value==='total';
  for(const k of labKeys){
   const b=$('lab'+k),rows=parts.map(p=>p.accounts[k]);
   const ready=rows.length&&!incomplete&&rows.every((a,i)=>a&&(!i||a.start===rows[i-1].balance));
   b.setAttribute('aria-pressed',String(k===labPick));
   if(!ready){
+   ranking.push({k,reason:parts.length?'자료 부족':'집계 대기'});
    b.textContent='—';
    if(k===labPick)$('labInfo').textContent=parts.length?'자료 누락 또는 직전 구간 미청산으로 집계를 보류합니다.':'장중 데이터 대기 · 칸을 누르면 매도 사유와 손익이 표시됩니다.';
    continue;
   }
   const sum=x=>rows.reduce((s,a)=>s+a[x],0),n=sum('n'),w=sum('wins'),a=rows.at(-1);
   const gain=a.balance-rows[0].start,gaps=sum('gaps'),bad=gaps||(+k[1]>=4&&ticks&&!valid);
-  const label=k[0]+'형 · '+exitLabels[+k[1]-1];
+  const label=rankLabel(k);
+  const base=rows[0].start,held=!!a.held;
+  const mark=held&&live===parts.at(-1)?live?.marks?.[k]:undefined;
+  const reason=bad||!(base>0)?'자료 부족':held&&total&&!Number.isFinite(mark)?'시세 대기':!n&&!(total&&held)?(held?'매도 대기':'거래 없음'):'';
+  ranking.push({k,n,base,held,reason,gain:gain+(total&&held&&Number.isFinite(mark)?mark:0)});
   const main=n?pc(gain/rows[0].start):'—';
   b.innerHTML='<b style="color:'+(gain>0?'#5ee4bf':gain<0?'#ff9094':'#c7d6e6')+'">'+main+'</b><small>'+(bad?'⚠ ':'')+(a.held?'보유 ':'')+w+' / '+n+'</small>';
   if(k!==labPick)continue;
   const why=Object.keys(why15).map(r=>[why15[r],rows.reduce((s,y)=>s+(y.reasons[r]||0),0)]).filter(x=>x[1]).map(x=>x.join(' ')+'건').join(' · ');
   $('labInfo').textContent=label+'　'+(n?'실현 '+profitQ(gain)+' · 승률 '+pc(w/n).replace('+',''):'매도 없음')+' · 정산 잔고 '+wonQ(a.balance)+(a.held?' · '+a.held[0]+' '+a.held[1]+'주 미청산':'')+' · 예산 초과 '+sum('blocked')+'건'+(why?' ｜ '+why:'')+(bad?' ｜ 수급·선행 자료 확인 필요 · 누락 포함 '+gaps+'건':'');
  }
+ paintRanks(ranking,live,all);
 }
 function updateQ(){
  linkQ();

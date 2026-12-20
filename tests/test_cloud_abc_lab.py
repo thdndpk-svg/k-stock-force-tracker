@@ -1,3 +1,4 @@
+import shutil
 import base64
 import json
 import os
@@ -95,3 +96,30 @@ class Comparison(unittest.TestCase):
         self.assertNotIn('_lab15',data)
         self.assertEqual(data['lab15']['accounts'],self.summary())
         self.assertEqual(data['lab15']['valid'],4)
+
+    def test_rank_mark_moves_and_expires(self):
+        self.assertEqual(self.e.lab.live('am',2)['marks']['A1'],-270)
+        self.feed(3,30500)
+        self.assertEqual(self.e.lab.live('am',3)['marks']['A1'],1230)
+        self.assertEqual(self.e.lab.live('am',7)['marks'],{})
+        self.feed(62,31000)
+        live=self.e.lab.live('am',62)
+        self.assertNotIn('A1',live['marks'])
+        self.assertEqual(live['accounts']['A1']['balance'],102730)
+        self.assertEqual(live['marks']['A2'],2730)
+
+    @unittest.skipUnless(shutil.which('node'),'requires Node')
+    def test_ranking_with_ties_and_ineligible_accounts(self):
+        from pathlib import Path
+        import subprocess
+        page=(Path(__file__).resolve().parents[1]/'docs/index.html').read_text()
+        rank=page[page.index('function rankAccounts('):page.index('function paintRanks(')]
+        subprocess.run(['node','-e',rank+"""
+const assert=require('assert');
+const rows=rankAccounts([
+ {k:'B5',gain:500,base:100000},{k:'C2',gain:510,base:102000},
+ {k:'C1',gain:1000,base:100000,reason:'시세 대기'},
+ {k:'A2',gain:-100,base:100000},{k:'A3',gain:0,base:100000,reason:'거래 없음'}]);
+assert.deepEqual(rows.map(r=>r.rank),[1,1,3,undefined,undefined]);
+assert.equal(rows[2].k,'A2');
+"""],check=True)
