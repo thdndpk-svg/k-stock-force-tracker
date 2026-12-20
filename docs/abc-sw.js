@@ -25,8 +25,8 @@ self.addEventListener('push',event=>{
  try{p=event.data.json()||{}}catch{}
  const n={id:crypto.randomUUID(),rx,title:String(p.title||'SB STOCK'),body:String(p.body||'ABC 모의검증 화면을 확인하세요.')};
  event.waitUntil(remember(n).then(async()=>{
-  const windows=await self.clients.matchAll({type:'window'});
-  for(const w of windows)if(w.url.startsWith(self.registration.scope))w.postMessage({type:'abc-inbox'});
+  const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+  for(const w of windows)if(w.url.startsWith(self.registration.scope))w.postMessage({type:'abc-inbox',notice:n});
  }).catch(()=>{}));
  event.waitUntil((async()=>{
   let shown=null;
@@ -50,10 +50,18 @@ self.addEventListener('notificationclick',event=>{
  target.searchParams.set('abcNotice',n.id);
  target.hash='abc20';
  const [windows]=await Promise.all([self.clients.matchAll({type:'window',includeUncontrolled:true}),remember(n).catch(()=>{})]);
- const existing=windows.find(w=>w.url.startsWith(self.registration.scope));
+ const ours=windows.filter(w=>w.url.startsWith(self.registration.scope));
+ const existing=ours.find(w=>w.focused)||ours[0];
  if(existing){
   try{
    await existing.focus().catch(()=>{});
+   const handled=await new Promise(resolve=>{
+    const ch=new MessageChannel();
+    const timer=setTimeout(()=>{ch.port1.close();resolve(false)},800);
+    ch.port1.onmessage=e=>{clearTimeout(timer);ch.port1.close();resolve(e.data===n.id)};
+    existing.postMessage({type:'abc-open',notice:n},[ch.port2]);
+   });
+   if(handled)return;
    const next=await existing.navigate(target.href);
    if(next)return;
   }catch{}

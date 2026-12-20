@@ -146,6 +146,18 @@ Deno.serve(async req=>{
  }
  const [ok]=await db`select 1 from abc_push.settings where owner_hash=${owner} and id=1`;
  if(!ok)return reply({},403);
+ // Rebuild only the two known demonstration payloads for their paired recipient.
+ if(x.op==="recoverDemo"){
+ const rows=await db`select event_id,phone_ms,sent_ms from abc_push.delivery
+ where encode(sha256(convert_to(event_id,'UTF8')),'hex') in ('142ec06c2f72822e4236532e1a6ecae4d4bc32caaaf5c0869aa6c3d4634bbde2','ef8082be2a323546bd6cb47b20d002fbd9201f62ebc75aeb84d83a3f45ab3882')
+ and source_kind='test' and shown_ms is not null and phone_ms is not null
+ and exists(select 1 from abc_push.device where id=1 and updated<to_timestamp(sent_ms/1000.0))`;
+ return reply({items:rows.map(r=>{
+ const side=r.event_id.endsWith('-buy')?'buy':'sell';
+ const p=paperMessage({strategy:'A',side,name:'삼성전자',qty:3,buy:30000,cost:90270,sell:31000,pnl:2730,balance:102730,at:Math.floor(Number(r.sent_ms)/1000)});
+ return {id:r.event_id,rx:Number(r.phone_ms),title:'[시험] '+p.title,body:p.body};
+ })});
+ }
  if(x.op==="remove"){
  await db.begin(async tx=>{
  const rows=await tx`update abc_push.settings set owner_hash=null where owner_hash=${owner} returning id`;

@@ -6,29 +6,75 @@
  const time=rx=>new Date(rx).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false});
  const node=(tag,s)=>{const n=document.createElement(tag);n.textContent=s;return n};
  function select(n){
+  selected=n.id;pending='';
   detail.replaceChildren(node('strong',n.title),node('small',time(n.rx)+' 수신'),node('p',n.body));
   for(const b of list.children)b.setAttribute('aria-current',String(b.dataset.key===n.id));
   box.scrollTop=0;
  }
- let entries=[];
+ let entries=[],serial=0,selected='',pending='';
+ const recent=new Map();
+ function retain(n){
+  recent.set(n.id,n);
+  if(recent.size>50)recent.delete(recent.keys().next().value);
+ }
+
  async function refresh(){
+  const token=++serial;
+  let rows=[];
   try{
    const cache=await caches.open(inbox);
-   const rows=await Promise.all((await cache.keys()).map(async k=>(await cache.match(k))?.json()));
-   entries=rows.filter(Boolean).sort((a,b)=>b.rx-a.rx);
-   el('noticeButton').textContent='🔔 알림 내역'+(entries.length?' · '+entries.length:'');
-   list.replaceChildren(...entries.map(n=>{
-    const b=node('button',n.title);b.type='button';b.dataset.key=n.id;
-    b.append(node('small',time(n.rx)));b.onclick=()=>select(n);return b;
+   rows=await Promise.all((await cache.keys()).map(async k=>{
+    try{return await (await cache.match(k))?.json()}catch{return null}
    }));
-  }catch{entries=[]}
+  }catch{}
+  if(token!==serial)return;
+  const merged=new Map();
+  for(const n of [...rows,...recent.values()]){
+   if(!n)continue;
+   const same=Array.from(merged.values()).find(v=>v.title===n.title&&v.body===n.body&&Math.abs(v.rx-n.rx)<2000);
+   if(same&&n.rebuilt)continue;
+   if(same&&same.rebuilt)merged.delete(same.id);
+   merged.set(n.id,n);
+  }
+  entries=[...merged.values()].sort((a,b)=>b.rx-a.rx).slice(0,50);
+  el('noticeButton').textContent='🔔 알림 내역'+(entries.length?' · '+entries.length:'');
+  list.replaceChildren(...entries.map(n=>{
+   const b=node('button',n.title);b.type='button';b.dataset.key=n.id;b.setAttribute('aria-current',String(n.id===selected));
+   b.append(node('small',time(n.rx)+(n.rebuilt?' · 수신 기록으로 복원':'')));b.onclick=()=>select(n);return b;
+  }));
+  if(box.open&&!selected&&entries.length){const next=pending?entries.find(v=>v.id===pending):entries[0];if(next)select(next)}
  }
- async function openInbox(id){
-  await refresh();
+ async function openInbox(id,notice){
   if(!box.open)box.showModal();
+  if(notice){retain(notice);select(notice);await refresh();return}
+  selected='';pending=id||'';
+  await refresh();
+  if(selected)return;
   const n=id?entries.find(v=>v.id===id):entries[0];
   if(n)select(n);
-  else detail.textContent=id?'이 알림은 기기에 남아 있지 않습니다.':'업데이트 후 받은 알림이 여기에 표시됩니다.';
+  else detail.textContent=id?'이 알림은 기기에 남아 있지 않습니다.':'받은 알림이 여기에 표시됩니다.';
+ }
+ async function recover(){
+  try{
+   const owner=localStorage.getItem('abc-device');
+   if(!owner||!localStorage.getItem('abc-enabled'))return;
+   const cache=await caches.open(inbox);
+   const flag='abc-restored-v3';
+   if(localStorage.getItem(flag))return;
+   const response=await fetch('https://glrztfhxrwrsljhibaps.supabase.co/functions/v1/abc-push',{
+    method:'POST',headers:{'Content-Type':'application/json'},redirect:'error',credentials:'omit',
+    body:JSON.stringify({op:'recoverDemo',owner}),signal:AbortSignal.timeout(10000)});
+   if(!response.ok||localStorage.getItem('abc-device')!==owner)return;
+   const {items}=await response.json();
+   for(const row of items){
+    const n={...row,rebuilt:true};
+    if(entries.length>=50||entries.some(v=>v.title===n.title&&v.body===n.body&&Math.abs(v.rx-n.rx)<2000))continue;
+    retain(n);
+    await cache.put(new URL('./.notice/'+n.id,location.href),new Response(JSON.stringify(n)));
+   }
+   await refresh();
+   localStorage.setItem(flag,'1');
+  }catch{}
  }
  el('noticeExample').onclick=()=>{
   detail.replaceChildren(node('strong','시험 예시 · A형 삼성전자 3주'),node('p','모의매수 30,000원 × 3주\n비용 포함 90,270원\n모의매도 31,000원 × 3주\n순손익 +2,730원 (+3.02%)\n10만 원 계좌 누적 +2.73%'));
@@ -36,11 +82,25 @@
  };
  el('noticeButton').onclick=()=>openInbox();
  el('noticeClose').onclick=()=>box.close();
- navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='abc-inbox')refresh()});
+ navigator.serviceWorker?.addEventListener('message',e=>{
+  if(e.data?.type==='abc-inbox'){if(e.data.notice)retain(e.data.notice);refresh()}
+  if(e.data?.type==='abc-open'&&e.data.notice){
+   location.hash='abc20';
+   const n=e.data.notice;
+   openInbox(n.id,n);
+   if(box.open)e.ports[0]?.postMessage(n.id);
+  }
+ });
+ window.addEventListener('pageshow',refresh);
+ window.addEventListener('focus',refresh);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+ window.addEventListener('abc-inbox-clear',()=>{recent.clear();entries=[];selected='';list.replaceChildren();detail.replaceChildren();box.close();refresh()});
+
  if(requested){
   url.searchParams.delete('abcNotice');history.replaceState(history.state,'',url);
   openInbox(requested);
  }else refresh();
+ recover();
 })();
 (()=>{
  const el=id=>document.getElementById(id),stat=el('push-status'),on=el('push-on'),off=el('push-off'),test=el('push-test'),pin=el('push-pin');
@@ -90,7 +150,9 @@
  test.onclick=task(async()=>{await api('test');stat.textContent='시험 알림 발송 접수 · 폰 알림창을 확인하세요.'});
  off.onclick=task(async()=>{
  await api('remove');
+ localStorage.removeItem('abc-restored-v3');
  await caches.delete('abc-paper-notices-v1').catch(()=>{});
+ window.dispatchEvent(new Event('abc-inbox-clear'));
  document.getElementById('noticeButton').textContent='🔔 알림 내역';
  localStorage.removeItem('abc-enabled');localStorage.removeItem('abc-device');owner='';mode(false);
  const r=await navigator.serviceWorker.getRegistration('./');
