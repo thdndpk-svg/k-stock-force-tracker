@@ -1,0 +1,527 @@
+"""Independent forward paper desks. No order endpoints. All times are exchange seconds."""
+import asyncio
+import json
+import math
+import time
+from collections import deque
+from urllib.request import urlopen
+from abc_radar import Radar, shortlist, RISK
+
+PRICE = 'H0STCNT0'
+BOOK = 'H0STASP0'
+BUDGETS = (100000, 5000000)
+LABEL = {'E':'시초 돌파', 'F':'눌림 반등', 'G':'호가 우위'}
+
+
+def details(r):
+    # H0STCNT0: VWAP, open, ask/bid, cumulative turnover, previous day same-time volume, daily %.
+    try:
+        avg,op,ask,bid,value,prev,change = [float(r[i] or 0) for i in (6,7,10,11,14,41,5)]
+        if not all(math.isfinite(x) for x in (avg,op,ask,bid,value,prev,change)):return None
+        return (avg,int(op),int(ask),int(bid),int(value),int(prev),change)
+    except (IndexError,ValueError,OverflowError):
+        return None
+
+
+def relative(series):
+    # Keep only ratios. Chain consecutive opening volume ratios back to yesterday ... day -14.
+    if not series:return None,0
+    if len(series)<14:return round(series[-1],3),1
+    frac=1
+    total=0
+    for ratio in reversed(series[-14:]):
+        frac/=ratio
+        total+=frac
+    return round(14/total,3),14
+
+
+class OrderBook:
+    def __init__(self):
+        self.last=None
+        self.events=deque(maxlen=2500)
+
+    def add(self,t,ask,bid,aq,bq):
+        if min(aq,bq,bid)<=0 or ask<=bid:
+            self.__init__()
+            return
+        if self.last:
+            ts,a,b,x,y=self.last
+            if t<ts:return
+            if t-ts>3:self.events.clear()
+            else:
+                # Positive contribution of new bid demand and withdrawn ask supply.
+                e=(bq if bid>=b else 0)-(y if bid<=b else 0)
+                e-=(aq if ask<=a else 0)-(x if ask>=a else 0)
+                self.events.append((t,e))
+        self.last=(t,ask,bid,aq,bq)
+
+    def pressure(self,t):
+        if not self.last or not 0<=t-self.last[0]<=2:return None
+        while self.events and self.events[0][0]<=t-10:self.events.popleft()
+        if len(self.events)<4 or self.events[0][0]>t-5:return None
+        return round(sum(v for _,v in self.events)/sum(self.last[-2:]),3)
+
+
+class Tape:
+    def __init__(self):
+        self.hist=deque(maxlen=210)
+        self.opening=None
+        self.last=None
+        self.confirm={}
+        self.book=OrderBook()
+
+    def ingest(self,t,p,v,flow,info,start,history):
+        if self.last and (t<self.last[0] or v<=self.last[2]):return False
+        self.last=(t,p,v,flow,info)
+        if self.hist and t==self.hist[-1][0]:self.hist.pop()
+        self.hist.append(self.last)
+        if start<=t<start+300:
+            if not self.opening:
+                self.opening=[t,p,p,t,0,0,[]]
+            o=self.opening
+            o[1]=max(o[1],p)
+            o[2]=min(o[2],p)
+            o[3]=t
+            if t>=start+295 and o[0]<=start+5 and info and info[5]>0 and v/info[5]>=1e-7:
+                o[6]=history[-13:]+[round(v/info[5],8)]
+                o[4],o[5]=relative(o[6])
+        return True
+
+    def assess(self,now,start):
+        s=dict(why={k:'체결 대기' for k in LABEL},rank=0)
+        h=list(self.hist)
+        def wait(reason):
+            self.confirm.clear()
+            s['why']=dict.fromkeys(LABEL,reason)
+            return s
+        if not h:return wait('체결 대기')
+        t,p,v,flow,q=h[-1]
+        if not 0<=now-t<=2:return wait('체결 지연')
+        if not q or not flow or not (q[2]>q[3]>0 and q[0]>0):return wait('호가·체결 확인 중')
+        avg,op,ask,bid,value,prev,change=q
+        spread=100*(ask/bid-1)
+        s.update(t=t,spread=round(spread,3),vs=round(100*(p/avg-1),2),change=round(change,2),ask=ask)
+        if self.opening and self.opening[4] and now>=start+300:
+            s.update(rv=self.opening[4],days=self.opening[5])
+        pressure=self.book.pressure(now)
+        if pressure is not None:s['ofi']=pressure
+        if abs(change)>=15:return wait('급등락 제외')
+        if spread>.15+1e-9:return wait('호가 차이 초과')
+        def at(sec):
+            return next((row for row in reversed(h) if sec<=now-row[0]<=sec+4),None)
+        a,b,c=at(10),at(30),at(60)
+        if not (a and b and c and a[3] and c[4]) or sum(y[0]>=now-60 for y in h)<15:
+            return wait('1분 표본 대기')
+        if any(y[0]-x[0]>6 for x,y in zip(h,h[1:]) if y[0]>=now-60):
+            return wait('연속 체결 대기')
+        turnover=value-c[4][4]
+        sell,buy=flow[1]-a[3][1],flow[2]-a[3][2]
+        if min(buy,sell)<0 or buy+sell<=0 or c[4][4]<=0 or turnover<0:return wait('수급 대기')
+        share=buy/(buy+sell)
+        s.update(value=turnover,share=round(100*share,1))
+        s['rank']=round(min(25,turnover/1e8*4)+share*30+min(20,max(0,change*2))+min(15,5*v/prev if prev>0 else 0),2)
+        if turnover<100000000:return wait('1분 거래대금 부족')
+        if p<avg:return wait('VWAP 회복 대기')
+        if p>b[1]*1.02:return wait('추격 방지')
+        # Require a fresh crossing. Confirmation is measured on five distinct exchange seconds.
+        def test(k,condition,line,reason,threshold):
+            prev=self.confirm.get(k)
+            if prev and (t-prev[1]>2 or p<=prev[2] or (k=='G' and not condition)):prev=None
+            if prev is None and condition and p>line:prev=(t,t,line)
+            if not prev:
+                self.confirm.pop(k,None)
+                s['why'][k]=reason
+                return
+            self.confirm[k]=(prev[0],t,prev[2])
+            seconds=t-prev[0]
+            if seconds>15 or p>prev[2]*1.006:
+                self.confirm.pop(k,None)
+                s['why'][k]='돌파 이탈'
+            elif seconds<5:s['why'][k]=f'돌파 유지 {seconds}/5초'
+            elif share<threshold:s['why'][k]='매수세 대기'
+            elif k=='F' and not condition:s['why'][k]='눌림 재확인'
+            else:
+                s['why'][k]='조건 충족'
+                s.setdefault('line',{})[k]=prev[2]
+        o=self.opening
+        if now<start+300:s['why']['E']='첫 5분 집계'
+        elif now>=start+3600:s['why']['E']='개장 1시간 종료'
+        elif not o or o[0]>start+5 or o[3]<start+295 or not o[4]:s['why']['E']='시초 자료 부족'
+        elif o[4]<3:s['why']['E']='상대량 3배 미만'
+        else:test('E',op>0 and p>op and a[1]<=o[1],o[1],'시초 고점 대기',.60)
+        earlier=[x for x in h if 60<=now-x[0]<=180]
+        pull=[x for x in h if 10<=now-x[0]<60]
+        if not earlier or not pull or earlier[0][0]>now-120:s['why']['F']='눌림 표본 대기'
+        else:
+            peak=max(x[1] for x in earlier)
+            lo=min(x[1] for x in pull)
+            pivot=max(x[1] for x in pull)
+            ok=(peak>=avg*1.004 and lo>=avg*.997 and lo<=avg*1.003 and
+                pivot-lo<peak-min(x[1] for x in earlier) and
+                (a[2]-c[2])*max(1,c[0]-earlier[0][0])<(c[2]-earlier[0][2])*(a[0]-c[0]) and
+                v-a[2]>(a[2]-b[2])/2)
+            test('F',ok,pivot,'VWAP 눌림 대기',.55)
+        test('G',pressure is not None and pressure>=.25 and flow[4]>flow[3] and p>a[1],
+             a[1],'호가 수집 대기' if pressure is None else '매수 우위 대기',.60)
+        return s
+
+
+class Account:
+    def __init__(self,k,amount,end,pm):
+        self.key=k
+        self.amount=amount
+        self.end=end
+        self.base=self.cash=None if pm else amount
+        self.position=None
+        self.trades=[]
+        self.cool={}
+        self.mark=None
+        self.trace=deque(maxlen=90)
+        self.weak=0
+        self.focus=None
+        self.wait='체결 대기'
+
+    def decide(self,now,sorted_rows):
+        if self.cash is None:self.wait='오전 정산 확인 중';return
+        if self.position:
+            a=self.position
+            if not a.get('qty') and now-a['signal']>5:self.cancel('5초 내 미체결')
+            return
+        self.focus=None
+        self.wait='예산 내 후보 대기'
+        if now+65>=self.end:self.wait='구간 마감 준비';return
+        for code,name,s in sorted_rows:
+            if not s.get('ask') or s['ask']*1003>self.cash*1000:continue
+            why=s['why'][self.key]
+            if now<self.cool.get(code,0):why='재진입 대기'
+            if not self.focus or why=='조건 충족':
+                self.focus=code
+                self.wait=why
+            if why!='조건 충족':continue
+            self.position=dict(code=code,name=name,signal=now,trigger=s['ask'],line=s['line'][self.key],
+                share=s['share'],value=s['value'],rv=s.get('rv'),days=s.get('days'),ofi=s.get('ofi'),vs=s['vs'])
+            self.trades.append(self.position)
+            self.cool[code]=now+300
+            self.mark=None
+            self.weak=0
+            return
+
+    def cancel(self,reason):
+        self.position['reason']=reason
+        self.position=self.mark=None
+
+    def trade(self,code,t,p,flow,q):
+        a=self.position
+        if not a or code!=a['code'] or t<=a['signal']:return
+        if 'qty' not in a and t-a['signal']>5:return self.cancel('5초 내 미체결')
+        if not q or not flow or not q[2]>q[3]>0:return
+        avg,op,ask,bid=q[:4]
+        if 'qty' not in a:
+            if p<=a['line'] or p<avg or ask>a['trigger']*1.005 or ask>bid*1.001500001:
+                return self.cancel('돌파·호가 이탈')
+            qty=min(self.cash*1000//(ask*1003),flow[3])
+            if not qty:return self.cancel('수량 부족')
+            cost=(ask*1003*qty+999)//1000
+            self.cash-=cost
+            a.update(qty=qty,entry=t,cost=cost,buy=ask,high=bid)
+        net=a['qty']*bid-a['cost']
+        self.mark=[t,bid,net]
+        if a.get('decision'):
+            if t>a['decision'] and flow[4]>=a['qty']:
+                self.cash+=a['qty']*bid
+                a.update(exit=t,sell=bid,reason=a['why'],pnl=net,balance=self.cash)
+                self.trace.append([t,self.cash-self.amount])
+                self.position=self.mark=None
+            return
+        a['high']=max(a['high'],bid)
+        why=None
+        if net*1000<=-8*a['cost']:why='손절'
+        elif net*1000>=16*a['cost']:why='목표 도달'
+        elif a['high']*a['qty']>=a['cost']*1.008 and bid<=a['high']*.995:why='고점 이탈'
+        elif t>=min(self.end-15,a['entry']+600):why='시간 한도'
+        if why:a.update(decision=t,why=why)
+
+    def step(self,now,ranked,states):
+        self.decide(now,ranked)
+        a=self.position
+        if not a or not a.get('qty'):return
+        if not self.mark or not 0<=now-self.mark[0]<=2:
+            self.weak=0
+            return
+        t,p,net=self.mark
+        if now%3==0:self.trace.append([now,self.cash+a['cost']+net-self.amount])
+        s=states.get(a['code'],{})
+        if not a.get('decision') and t-a['entry']>=10:
+            broken=p<a['line'] or s.get('vs',0)<0
+            weak=broken and s.get('share',100)<42
+            if t!=a.get('checked'):
+                self.weak=self.weak+1 if weak and t-a.get('checked',t)<=2 else int(weak)
+                a['checked']=t
+            if self.weak>=3:a.update(decision=now,why='지지 이탈·매도 우위')
+
+
+def account_data(a,now,full):
+    active=a.active if isinstance(a,Radar) else a.position
+    filled=bool(active and active.get('qty'))
+    mark=a.mark if filled and a.mark and 0<=now-a.mark[0]<=3 else None
+    sales=[r for r in a.trades if r.get('exit')]
+    return dict(base=a.base,cash=a.cash,held=filled,mark=mark,position=active,focus=getattr(a,'focus',None),
+                wait=getattr(a,'wait',''),trace=list(a.trace)[-90:],count=len(sales),
+                wins=sum(r['pnl']>0 for r in sales),real=sum(r['pnl'] for r in sales),
+                signals=len(a.trades),trades=a.trades if full else a.trades[-6:])
+
+
+class Desk:
+    def __init__(self,start,end,part,names,radar):
+        self.start,self.end,self.part=start,end,part
+        self.open_time=start if part=='am' else start-3600
+        self.names=dict(names)
+        self.core=set(names)
+        self.radar=radar
+        self.large=Radar(radar.plan,5000000) if radar else None
+        if self.large and part=='pm':self.large.base=self.large.cash=None
+        self.books={k+str(cap):Account(k,cap,end,part=='pm') for cap in BUDGETS for k in LABEL}
+        self.tapes={c:Tape() for c in names}
+        self.history={}
+        self.state={}
+        self.errors=0
+        self.last=0
+        self.dynamic=None
+        self.ranking=[]
+        self.visited={}
+        self.reserve=[]
+        self.refresh=0
+        self.rank_status='조회 대기'
+        self.changed=0
+        self.channel={PRICE:None,BOOK:None}
+        self.pending={}
+        self.failed=set()
+        self.since={PRICE:0,BOOK:0}
+        self.paused=set()
+
+    def carry(self,record):
+        if not record.get('closed'):return False
+        a=record.get('desk',{}).get('accounts',{})
+        for k,account in [*self.books.items(),('D5000000',self.large)]:
+            if account is None or account.base is not None:continue
+            prev=a.get(k,{})
+            if prev.get('held') is False and type(prev.get('cash')) is int and prev['cash']>=0:
+                account.base=account.cash=prev['cash']
+        return bool(a)
+
+    def reset(self):
+        self.pending.clear()
+        self.paused.clear()
+        self.failed.clear()
+        self.channel={PRICE:None,BOOK:None}
+        self.state={}
+        if self.large:self.large.reset()
+        for x in self.books.values():
+            x.mark=None
+            x.weak=0
+        for c in self.tapes:
+            o=self.tapes[c].opening if self.last>=self.start+300 else None
+            self.tapes[c]=Tape()
+            self.tapes[c].opening=o
+
+    def trade(self,c,t,p,v,flow,q):
+        if c not in self.tapes:return
+        if not self.tapes[c].ingest(t,p,v,flow,q,self.open_time,self.history.get(c,[])):return
+        if self.large and c in self.large.pool:self.large.tick(c,t,p,v,flow)
+        for a in self.books.values():a.trade(c,t,p,flow,q)
+
+    def sample(self,t,tape):
+        if self.large:
+            if self.large.plan['stamp']!=self.radar.plan['stamp']:self.large.update(self.radar.plan)
+            self.large.rejected=set(self.radar.rejected)
+            self.large.sample(t,tape)
+        self.last=t
+        self.state={}
+        plan=self.radar.plan if self.radar else {}
+        risks={x['name'] for x in (plan.get('news') or []) if RISK.search(x['title'])}
+        for c,h in self.tapes.items():
+            s=h.assess(t,self.open_time)
+            item=self.radar.pool.get(c,{}) if self.radar else {}
+            if c in self.paused or self.names[c] in risks or item.get('veto')=='공시 확인 필요':
+                s['why']=dict.fromkeys(LABEL,'교체 중' if c in self.paused else '위험 공시 제외')
+            s['rank']+=item.get('score',0)*.1
+            self.state[c]=s
+        ranked=sorted([(c,self.names[c],s) for c,s in self.state.items()],
+                      key=lambda r:(-r[2]['rank'],r[0]))
+        for a in self.books.values():
+            if a.key=='G':
+                a.step(t,[x for x in ranked if x[0]==self.channel[BOOK]],self.state)
+                if not self.channel[BOOK] and a.cash is not None and not a.position:
+                    a.wait='호가 구독 보류' if BOOK in self.failed else '집중 감시 호가 대기'
+            else:a.step(t,ranked,self.state)
+            if a.key=='E' and not a.position and a.cash is not None and t>=self.open_time+3600:
+                a.wait='개장 1시간 종료'
+                a.focus=None
+
+    def view(self,now,full=False):
+        acc={k:account_data(a,now,full) for k,a in self.books.items()}
+        if self.large:
+            large=acc['D5000000']=account_data(self.large,now,full)
+            if not self.large.active and self.large.state:
+                c=max(self.large.state,key=lambda code:(self.large.state[code][0]=='조건 충족',
+                    self.large.priority(code) if len(self.large.state[code])>=6 and self.large.state[code][4] is not None else -1))
+                large.update(focus=c,wait=self.large.state[c][0])
+        data=dict(accounts=acc,names=dict(self.names),states=self.state,extra=self.channel[PRICE],
+                  changes=self.changed,depth=self.channel[BOOK],status=self.rank_status,refresh=self.refresh,
+                  blocked=sorted(self.failed),errors=self.errors,sec=self.last)
+        if full and self.part=='am':
+            data['history']={c:h.opening[6][-13:] for c,h in self.tapes.items() if h.opening and h.opening[6]}
+        return data
+
+    def pinned(self,c):
+        return any(a.position and a.position['code']==c for a in self.books.values())
+
+    def change(self,kind,t):
+        if kind in self.pending:
+            if t-self.pending[kind][2]>12:self.failed.add(kind)
+            return None
+        if kind in self.failed:return None
+        old=self.channel[kind]
+        if kind==PRICE:
+            if old and (self.pinned(old) or t-self.since[kind]<240):return None
+            if self.dynamic and self.pinned(self.dynamic):new=self.dynamic
+            else:
+                pool=[x['code'] for x in self.ranking+self.reserve if x['code'] not in self.core]
+                new=min((c for c in pool if c!=old),key=lambda c:self.visited.get(c,0),default=None)
+            if not new or old==new:return None
+            if old and self.channel[BOOK]==old:return None
+        else:
+            if old and (t-self.since[kind]<100 or self.pinned(old)):return None
+            choices=[(s['rank'],c) for c,s in self.state.items() if s.get('ask',100001)<=99700
+                     and s.get('value',0)>0 and (c!=self.dynamic or t-self.since[PRICE]<220)]
+            new=max(choices)[1] if choices else None
+            if old==new or (not new and old!=self.dynamic):return None
+        code=old or new
+        if not code:return None
+        self.pending[kind]=(code,not old,t)
+        if kind==PRICE and old:
+            self.paused.add(code)
+        return code,'2' if old else '1'
+
+    def ack(self,kind,code,ok,t):
+        if kind not in self.pending or self.pending[kind][0]!=code:return
+        _,adding,_=self.pending.pop(kind)
+        if not ok:
+            self.failed.add(kind)
+            return
+        self.channel[kind]=code if adding else None
+        self.since[kind]=t
+        if kind==BOOK:
+            if code in self.tapes:self.tapes[code].book=OrderBook()
+            return
+        self.paused.discard(code)
+        if adding:
+            name=next((x['name'] for x in self.ranking+self.reserve if x['code']==code),self.names.get(code,code))
+            self.visited[code]=t
+            if self.dynamic!=code:self.changed+=1
+            if self.dynamic and self.dynamic!=code:
+                self.tapes.pop(self.dynamic,None)
+                self.names.pop(self.dynamic,None)
+            self.dynamic=code
+            self.names[code]=name
+            self.tapes[code]=Tape()
+        else:
+            self.names.pop(code,None)
+            self.tapes.pop(code,None)
+            self.dynamic=None
+
+    def depth(self,raw,now):
+        _,kind,count,data=raw.split('|',3)
+        n=int(count)
+        values=data.split('^')
+        if not values[-1]:values.pop()
+        if n<=0 or len(values)%n or len(values)//n<43:return
+        for i in range(0,len(values),len(values)//n):
+            c=values[i]
+            if c!=self.channel[BOOK] or c not in self.tapes:continue
+            hour=values[i+1]
+            t=(now+32400)//86400*86400-32400+int(hour[:2])*3600+int(hour[2:4])*60+int(hour[4:6])
+            if not 0<=now-t<=2:continue
+            self.tapes[c].book.add(t,*(int(values[i+j] or 0) for j in (3,13,23,33)))
+
+
+async def subscribe_extra(d,ws,token):
+    while time.time()<d.end:
+        await asyncio.sleep(1)
+        try:
+            for kind in (PRICE,BOOK):
+                op=d.change(kind,int(time.time()))
+                if not op:continue
+                code,action=op
+                await ws.send(json.dumps({'header':dict(approval_key=token,custtype='P',tr_type=action,
+                    **{'content-type':'utf-8'}),'body':{'input':dict(tr_id=kind,tr_key=code)}}))
+                await asyncio.sleep(.16)
+        except Exception:
+            d.errors+=1
+            return
+
+
+def previous(day):
+    path='https://raw.githubusercontent.com/thdndpk-svg/k-stock-force-tracker/abc20-results-20261221/abc-budget-'+day+'-am.json'
+    with urlopen(path,timeout=6) as f:record=json.loads(f.read(3000000))
+    if not record.get('closed'):return {}
+    return {c:r for c,r in record.get('desk',{}).get('history',{}).items()
+            if isinstance(r,list) and len(r)<=13 and all(type(v) in (int,float) and 0<v<1e7 for v in r)}
+
+
+async def load_session(d,day,days):
+    if d.part=='am':
+        if days.index(day):
+            try:d.history=await asyncio.to_thread(previous,days[days.index(day)-1])
+            except Exception:pass
+    else:
+        from abc_radar import morning
+        while time.time()<d.end:
+            try:
+                if d.carry(await asyncio.to_thread(morning,day)):return
+            except Exception:pass
+            await asyncio.sleep(60)
+
+
+async def scan_market(d):
+    # Separate, slow read-only ranking feed. No access to portfolio or order methods.
+    from kis_client import KisClient,KisAccessError,KisTransientError
+    from config import KisConfig
+    from kis_supply import market_rows_from_volume_rank
+    import os
+    class Quotes(KisClient):
+        def _load_cached_token(self):return None
+        def _save_token(self,*args):pass
+    flag=os.environ.get('KIS_VIRTUAL','true').lower()
+    if flag not in ('true','false','1','0','yes','no'):return
+    client=Quotes(KisConfig(os.environ['KIS_APP_KEY'],os.environ['KIS_APP_SECRET'],
+                            virtual=flag in ('true','1','yes')))
+    await asyncio.sleep(max(1,d.start+30-time.time()))
+    while time.time()<d.end-75:
+        try:
+            raw=await asyncio.to_thread(client.affordable_movers)
+            if raw.get('rt_cd')!='0':
+                d.rank_status='순위 조회 거절'
+                return
+            rows=market_rows_from_volume_rank(raw)
+            market={r['code']:r for r in rows if 0<r['change_rate']<15}
+            if not market:
+                await asyncio.sleep(2)
+                more=await asyncio.to_thread(client.volume_rank,affordable=True)
+                for r in market_rows_from_volume_rank(more):
+                    if 0<r['change_rate']<15:market[r['code']]=r
+            plan=d.radar.plan if d.radar else {}
+            selected,_=shortlist(market,{},plan.get('signals',{}),plan.get('news') or [],d.core)
+            d.ranking=[r for r in selected if r['code'] not in d.core]
+            # Also consider newly admitted candidates from the regular mobile refresh.
+            d.refresh=int(time.time())
+            d.rank_status='상승률 '+str(len(rows))+'종목 · 신규 후보 '+str(len(d.ranking))+'종목'
+        except KisAccessError:
+            d.rank_status='순위 인증 보류'
+            return
+        except KisTransientError as exc:
+            d.rank_status='순위 갱신 지연'
+            if exc.stage=='token':return
+        except Exception:
+            d.rank_status='순위 갱신 지연'
+        await asyncio.sleep(90)

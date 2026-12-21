@@ -31,6 +31,7 @@ class Tape:
         self.symbols={code:(names[code],s) for s,a,b in pairs for code in (a,b)}
         self.leaders={s:a for s,a,b in pairs}
         self.radar=None
+        self.desk=None
         self.scan_rev=-1
         self.extra={}
         self.hist={}
@@ -97,6 +98,10 @@ class Tape:
                 self.scan_rev=self.radar.rev
                 self.revision+=1
 
+        if self.desk:
+            try:self.desk.sample(now,self)
+            except Exception:self.desk.errors+=1
+
     def frame(self,now,latest):
         # Stateless recovery on changes and every fifth second. No personal inputs.
         marks={}
@@ -107,6 +112,11 @@ class Tape:
                 marks[f'{code}-{signal}']=[item[0],item[1]*1000-unit]
         data=dict(part=self.part,rev=self.revision,marks=marks)
         if self.radar:data.update(self.radar.view(now))
+        if self.desk:
+            try:
+                raw=json.dumps(self.desk.view(now),ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()
+                data['deskZ']=base64.b64encode(zlib.compress(raw,3)).decode()
+            except Exception:self.desk.errors+=1
         if self.revision!=self.sent_revision or self.last_full is None or now-self.last_full>=5:
             if self.revision!=self.sent_revision:
                 raw=json.dumps(self.result(live=True),ensure_ascii=False,separators=(',',':')).encode()
@@ -121,6 +131,9 @@ class Tape:
         if self.radar:
             data['fast']=self.radar.summary()
             if not live:data.update(self.radar.view(self.last or 0))
+        if self.desk and not live:
+            try:data['desk']=copy.deepcopy(self.desk.view(self.last or 0,True))
+            except Exception:self.desk.errors+=1
         return data
 
 def publish(day,part,data,closed,request,repo,branch):

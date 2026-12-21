@@ -8,6 +8,7 @@ import abc_overseas as overseas
 import us_watch
 import abc_budget
 import abc_radar
+import abc_momentum as momentum
 import abc_exit_lab as lab15
 from abc_perps import Perps
 import json
@@ -55,7 +56,7 @@ def window(day, part):
     return midnight+60*a,midnight+60*b
 
 
-def ticks(raw, day, with_change=False,extra=(),with_flow=False):
+def ticks(raw, day, with_change=False,extra=(),with_flow=False,with_details=False):
     fields = raw.split("|",3)
     if len(fields)!=4 or fields[:2]!=["0",TR] or not fields[2].isdigit():
         return
@@ -73,7 +74,7 @@ def ticks(raw, day, with_change=False,extra=(),with_flow=False):
             when=int(datetime.strptime(day+r[1],"%Y-%m-%d%H%M%S").replace(tzinfo=KST).timestamp())
             price,volume=int(r[2]),int(r[13])
             if price>0 and volume>0:
-                yield (r[0],when,price,volume)+((r[3] in ("3","4","5"),) if with_change else ())+((lab15.fields(r),) if with_flow else ())
+                yield (r[0],when,price,volume)+((r[3] in ("3","4","5"),) if with_change else ())+((lab15.fields(r),) if with_flow else ())+((momentum.details(r),) if with_details else ())
         except ValueError:
             continue
 
@@ -115,6 +116,7 @@ class Engine:
     def __init__(self, begin, end):
         self.begin,self.end=begin,end
         self.latest={}
+        self.extra_sender=None
         self.us=overseas.Context()
         self.budget=abc_budget.Tape(end,NAMES,PAIRS,MINS)
         self.lab=self.budget.lab=lab15.Lab(end,PAIRS)
@@ -141,6 +143,7 @@ class Engine:
 
     def reset(self):
         self.latest.clear()
+        if self.budget.desk:self.budget.desk.reset()
         self.lab.history.clear()
         self.budget.last_extra.clear()
         if self.budget.radar:self.budget.radar.reset()
@@ -161,8 +164,13 @@ class Engine:
         self.budget.trade(code,when,price)
         if self.budget.radar:self.budget.radar.tick(code,when,price,vol,flow)
 
-    def trade(self,code,when,price,vol,receipt,flat=False,flow=None):
+    def trade(self,code,when,price,vol,receipt,flat=False,flow=None,info=None):
         if not self.begin<=when<self.end or not 0<=receipt-when<=3: return
+        desk=self.budget.desk
+        if desk:
+            try:desk.trade(code,when,price,vol,flow,info)
+            except Exception:desk.errors+=1
+            if code not in NAMES and code not in self.budget.extra:return
         if code in self.budget.extra:
             prev=self.budget.last_extra.get(code)
             if prev and (vol<=prev[2] or when<prev[0]):return
@@ -440,6 +448,8 @@ async def feed(e,day,probe=False,futures_only=False):
                 await ws.send(json.dumps(msg))
                 pending.add(code)
                 await asyncio.sleep(.12)
+        desk=e.budget.desk if not probe and not futures_only else None
+        if desk:e.extra_sender=asyncio.create_task(momentum.subscribe_extra(desk,ws,token))
         while time.time()<e.end:
             try:raw=await asyncio.wait_for(ws.recv(),timeout=5 if probe and kr_ack else 45)
             except asyncio.TimeoutError:
@@ -450,6 +460,11 @@ async def feed(e,day,probe=False,futures_only=False):
                 data=json.loads(raw)
                 if data["header"]["tr_id"]=="PINGPONG":
                     await ws.pong(raw.encode())
+                elif desk and data["header"]["tr_id"] in (TR,momentum.BOOK) and (
+                        data["header"]["tr_id"]==momentum.BOOK or
+                        data["header"].get("tr_key","").strip() not in desk.core and TR in desk.pending):
+                    desk.ack(data["header"]["tr_id"],data["header"].get("tr_key","").strip(),
+                             data.get('body',{}).get('rt_cd')=='0',int(time.time()))
                 elif data["header"]["tr_id"]==us_watch.TR:
                     e.equities.ack(data)
                 elif data["header"]["tr_id"]==overseas.FTR:
@@ -482,13 +497,16 @@ async def feed(e,day,probe=False,futures_only=False):
                     kr_ack=True
                 if probe and kr_ack and not pending:return
             elif not probe:
-                if raw.startswith("0|"+us_watch.TR+"|") and not futures_only:
+                if desk and raw.startswith("0|"+momentum.BOOK+"|"):
+                    try:desk.depth(raw,int(time.time()))
+                    except Exception:desk.errors+=1
+                elif raw.startswith("0|"+us_watch.TR+"|") and not futures_only:
                     e.equities.ingest(raw,time.time())
                 elif raw.startswith("0|"+overseas.FTR+"|"):
                     e.us.feed(raw,time.time())
                 elif not futures_only:
-                    for code,when,price,vol,flat,flow in ticks(raw,day,True,e.budget.extra,True):
-                        e.trade(code,when,price,vol,time.time(),flat,flow)
+                    for code,when,price,vol,flat,flow,info in ticks(raw,day,True,desk.names if desk else e.budget.extra,True,True):
+                        e.trade(code,when,price,vol,time.time(),flat,flow,info)
 
 
 async def futures_reader(e,day):
@@ -506,7 +524,12 @@ async def futures_reader(e,day):
 async def reconnect(e,day):
     while time.time()<e.end:
         try:
-            await feed(e,day)
+            try:await feed(e,day)
+            finally:
+                if e.extra_sender:
+                    e.extra_sender.cancel()
+                    await asyncio.gather(e.extra_sender,return_exceptions=True)
+                    e.extra_sender=None
         except Exception as err:
             print("Feed unavailable",type(err).__name__,flush=True)
             if not e.received and not separate():e.us.disabled=True
@@ -571,6 +594,9 @@ async def session(day,part):
         print("Screen unavailable; legacy watch",type(exc).__name__,flush=True)
         e.budget.expand(await asyncio.to_thread(abc_budget.discover,NAMES,SECTORS))
 
+    desk=e.budget.desk=momentum.Desk(start,end,part,{c:x[0] for c,x in e.budget.symbols.items()},e.budget.radar)
+    load_desk=asyncio.create_task(momentum.load_session(desk,day,DAYS))
+    scan_desk=asyncio.create_task(momentum.scan_market(desk))
     async def update_radar():
         while e.budget.radar and time.time()<end:
             if e.budget.radar.cash is None:
@@ -586,6 +612,7 @@ async def session(day,part):
             try:
                 plan=await asyncio.to_thread(abc_radar.read_plan,time.time())
                 if plan and plan['picks'] and plan['stamp']>e.budget.radar.plan['stamp']:
+                    desk.reserve=[x for x in plan['picks'] if x['code'] not in desk.core]
                     e.budget.radar.update(plan)
                     e.budget.revision+=1
             except Exception as exc:print("Watch update skipped",type(exc).__name__)
@@ -662,7 +689,7 @@ async def session(day,part):
             writer=asyncio.create_task(save(snapshot()))
             next_save=now+45
         await asyncio.sleep(max(.01,now+1.01-time.time()))
-    tasks=[reader,context,public,radar_task]+([sender] if sender else [])
+    tasks=[reader,context,public,radar_task,load_desk,scan_desk]+([sender] if sender else [])
     if market: tasks.append(market)
     if watcher: tasks.append(watcher)
     if notifier: tasks.append(notifier)

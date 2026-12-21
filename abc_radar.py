@@ -182,7 +182,8 @@ def morning(day):
 
 class Radar:
     """D is a separate paper stream. Quotes never cross session or reconnect boundaries."""
-    def __init__(self,plan):
+    def __init__(self,plan,capital=CAPITAL):
+        self.capital=capital
         self.plan=plan
         self.pool={x['code']:x for x in plan['picks']}
         self.end=0
@@ -192,8 +193,8 @@ class Radar:
         self.cool={}
         self.next_signal=0
         self.trades=[]
-        self.cash=CAPITAL
-        self.base=CAPITAL
+        self.cash=self.capital
+        self.base=self.capital
         self.active=None
         self.rev=0
         self.trace=deque(maxlen=200)
@@ -238,7 +239,7 @@ class Radar:
             return data
         if not 0<=now-t<=3:return decision('체결 지연')
         data[5]=p
-        if p*1003>(self.cash if self.cash is not None and not self.active else CAPITAL)*1000:return decision('예산 초과')
+        if p*1003>(self.cash if self.cash is not None and not self.active else self.capital)*1000:return decision('예산 초과')
         if self.pool[c]['veto']:return decision(self.pool[c]['veto'])
         if not a or not b or sum(now-60<=y[0]<=now for y in h)<12:return decision('60초 표본 대기')
         move=100*(p/a[1]-1)
@@ -258,7 +259,7 @@ class Radar:
     def sample(self,now,tape):
         self.state={c:self.status(c,now) for c in self.pool}
         if self.active and self.active.get('qty') and self.mark and 0<=now-self.mark[0]<=3:
-            self.trace.append([now,self.active['before']-CAPITAL+self.mark[2]])
+            self.trace.append([now,self.active['before']-self.capital+self.mark[2]])
         self.end=tape.end
         if self.active and not self.active.get('qty') and now-self.active['signal']>5:
             self.finish('5초 내 미체결')
@@ -313,7 +314,7 @@ class Radar:
             if t>a['decision']:
                 self.cash+=a['cost']+net
                 a.update(exit=t,sell=p,pnl=net,balance=self.cash)
-                self.trace.append([t,self.cash-CAPITAL])
+                self.trace.append([t,self.cash-self.capital])
                 self.next_signal=max(self.next_signal,t+15)
                 self.finish(a['why'])
             return
@@ -334,7 +335,7 @@ class Radar:
         if not record.get('closed'):return False
         prev=record.get('fast')
         if prev is None:
-            self.cash=self.base=CAPITAL
+            self.cash=self.base=self.capital
         elif prev.get('open') or type(prev.get('cash')) is not int:
             return False
         else:

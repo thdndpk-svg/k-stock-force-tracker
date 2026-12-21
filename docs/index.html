@@ -297,6 +297,38 @@ header{top:54px}
 @media(max-width:840px){#fastDesk .boardD,#fastDesk .newsD{grid-template-columns:minmax(0,1fr)}#fastDesk .panelD{padding:12px}#fastDesk .rowD{font-size:12px;gap:6px}#fastDesk .metaD{gap:5px}#fastDesk .valueD{font-size:24px}}
 </style>
 <div id="fastDesk">
+<style>
+#paperCompare{margin-bottom:18px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#paperCompare .deskBar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#paperCompare .deskBar strong{font-size:18px}
+#paperCompare button{border:1px solid #324963;color:#e8f2ff;border-radius:9px;background:#122236;height:auto;line-height:1.5;padding:8px 13px;font-size:13px}
+#paperCompare button[aria-pressed=true]{background:#103534;border-color:#50d4bb;box-shadow:inset 0 0 0 1px #50d4bb}
+#paperCompare button:focus-visible{outline:2px solid #f9d993}
+#paperCompare small{color:#afc6db;font-size:12px}
+#deskTiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:9px}
+#deskTiles button{padding:12px;text-align:left;white-space:normal;min-width:0}
+#deskTiles button b,#deskTiles button small{display:block}
+#deskTiles button b{font-size:17px;line-height:1.4;margin:5px 0}
+#deskTiles button small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#deskDetail{min-width:0;padding:0}
+#deskDetail .reasonD{margin:8px 0 0}
+#deskDetail .barM{display:flex;gap:2px;margin:6px 0;height:6px;border-radius:8px;overflow:hidden;background:#24374b}
+#deskDetail .ledgerM{max-height:240px;overflow:auto}
+#deskNote{margin:7px 0;color:#9db5c9;font-size:12px}
+@media(max-width:740px){#deskTiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}#deskTiles button{padding:9px}#deskTiles button b{font-size:15px}#paperCompare .deskBar strong{font-size:16px}}
+</style>
+<section id="paperCompare" aria-label="전략별 모의투자 현황">
+<div class="deskBar"><strong>모의투자 현황</strong><div><button type="button" id="cashSmall" aria-pressed="true">10만원</button> <button type="button" id="cashLarge" aria-pressed="false">500만원</button></div></div>
+<small id="deskTime">선택일 기록 확인 중</small>
+<div id="deskTiles"><button type="button" id="viewD">D · 급등 초입</button><button type="button" id="viewE">E · 시초 돌파</button><button type="button" id="viewF">F · 눌림 반등</button><button type="button" id="viewG">G · 호가 우위</button></div>
+<div id="deskDetail"></div><div id="deskNote"></div>
+<details><summary>진입과 청산 기준 · 독립 모의계좌</summary>
+<small>각 전략은 매일 선택한 원금으로 시작하며 오전 정산금을 오후로 이월합니다. 한 종목씩 정수 주식으로 계산하고 왕복 비용 0.30%를 매수 시 반영합니다. 실제 주문은 전송하지 않습니다.<br>
+D는 같은 소액 후보군에서 다음 체결가를 사용합니다. E·F·G는 1분 거래대금 1억원 이상, 호가 차이 0.15% 이하, 당일 거래량 가중평균가(VWAP) 이상에서 돌파선을 5초간 지켜야 합니다. 매수 신호 다음 초부터 5초 이내 최우선 매도 호가와 잔량을 적용합니다.<br>
+E·F·G의 청산 신호는 비용 포함 +1.6% 또는 −0.8%, +0.8% 도달 후 고점 대비 0.5% 하락, 지지선 이탈과 매수 비중 42% 미만 3회, 10분 경과 또는 구간 종료 15초 전입니다. 이후 매수 호가에 수량이 충분해야 모의매도가 성립해 손익은 기준과 달라질 수 있습니다.</small>
+</details>
+</section>
+
 <div class="flex"><b>급등주 발굴 · D 모의계좌</b><small id="fastStamp">데이터 확인 중</small></div>
 <div class="boardD">
 <div class="panelD primaryD">
@@ -1189,8 +1221,15 @@ async function receivePaper(f,ws){
   base=await new Response(stream).json();
   if(!Array.isArray(base.rows)||!base.symbols||!Number.isInteger(base.end))return;
  }
+ let desk=null;
+ if(p.deskZ){
+  try{
+   const stream=new Blob([bytesQ(p.deskZ)]).stream().pipeThrough(new DecompressionStream('deflate'));
+   desk=await new Response(stream).json();
+  }catch{}
+ }
  if(ws!==sock||packet?.paper?.rev!==p.rev||livePaper?.id===identity&&livePaper.sec>=f.sec)return;
- livePaper={...base,key,day:f.day,id:identity,rev:p.rev,sec:f.sec,marks:p.marks,sent:f.sent,scan:p.scan,mark:p.mark,trace:p.trace};
+ livePaper={...base,desk,key,day:f.day,id:identity,rev:p.rev,sec:f.sec,marks:p.marks,sent:f.sent,scan:p.scan,mark:p.mark,trace:p.trace};
  if(activeQ())showBudget();
 }
 function paperFresh(){
@@ -1258,6 +1297,78 @@ async function budgetLoad(){
  }
  if(token===serial)showBudget();
 }
+let deskCash=100000,deskKey='E';
+const deskLabels={D:'급등 초입',E:'시초 돌파',F:'눌림 반등',G:'호가 우위'};
+const deskRules={
+ D:'저가 후보군에서 거래대금과 단기 매수세를 확인합니다. 아래 D형 상세에서 선별 근거를 볼 수 있습니다.',
+ E:'개장 첫 1시간에만 첫 5분 고점 돌파를 봅니다. 시초 거래량 3배 이상, 매수 비중 60% 이상을 확인합니다. 거래량은 전일 같은 시각과 비교하고 14일 자료가 쌓이면 14일 평균을 사용합니다.',
+ F:'상승 후 거래량과 변동폭이 줄고 VWAP 근처에서 지지받는 종목을 찾습니다. 거래량이 다시 늘고 직전 눌림 고점 돌파 후 매수 비중 55% 이상을 확인합니다.',
+ G:'집중 감시 1종목에서 최우선 호가의 10초 주문 흐름 불균형(OFI) 0.25 이상, 매수 잔량 우위와 매수 비중 60% 이상을 확인합니다.'};
+for(const k of Object.keys(deskLabels))$('view'+k).onclick=()=>{deskKey=k;showBudget()};
+$('cashSmall').onclick=()=>{deskCash=100000;showBudget()};
+$('cashLarge').onclick=()=>{deskCash=5000000;showBudget()};
+function deskAccount(r,k){
+ if(k!=='D'||deskCash!==100000)return r.desk?.accounts?.[k+deskCash];
+ const f=r.fast;if(!f)return;
+ const sales=f.trades.filter(x=>x.exit),last=f.trades.at(-1);
+ const focus=Object.keys(r.scan||{}).sort((x,y)=>(r.scan[y][2]??-100)-(r.scan[x][2]??-100))[0];
+ return {...f,focus,wait:r.scan?.[focus]?.[0],position:last&&!last.reason?last:null,count:sales.length,wins:sales.filter(x=>x.pnl>0).length,real:sales.reduce((sum,x)=>sum+x.pnl,0),mark:r.mark,trace:r.trace,signals:f.trades.length};
+}
+function paintDesk(parts,day,live){
+ const today=parts.filter(r=>r.day===day),r=today.at(-1),d=r?.desk,record=book[day],done=record?.closed;
+ const stream=live&&!done&&!r?.closed,ts=d?.sec||r?.sec||r?.asof;
+ const valid=!!record?.parts?.am&&today.length===(record.parts.pm?2:1)&&today.every((x,i)=>!x.stale&&
+  (!(i===0?record.parts.am:record.parts.pm)?.closed||x.closed)&&(i===today.length-1||x.closed));
+ const prior=day==='2026-12-21',fmt=escQ,sign=n=>n<0?'downD':n>0?'upD':'';
+ const stamp=prior?'도입 전':!valid?'기록 확인 중':stream?'● 실시간':done?'집계 종료':'저장 기록';
+ $('deskTime').textContent=(day||'거래일 대기')+' · '+stamp+(prior||!ts?'':' '+tm(ts)+' KST')+' · 당일 독립계좌';
+ $('cashSmall').setAttribute('aria-pressed',deskCash===100000);
+ $('cashLarge').setAttribute('aria-pressed',deskCash===5000000);
+ const cards={};
+ for(const [key,label] of Object.entries(deskLabels)){
+  const list=today.map(x=>deskAccount(x,key)),a=list.at(-1),pos=a?.position;
+  const ready=valid&&list[0]?.base===deskCash&&list.every((row,i)=>Number.isSafeInteger(row?.cash)&&(!i||row.base===list[i-1].cash&&!list[i-1].position?.qty));
+  const held=!!pos?.qty,mark=held&&stream&&a.mark&&ts>=a.mark[0]&&ts-a.mark[0]<=3?a.mark:null;
+  const sum=field=>list.reduce((z,x)=>z+(x?.[field]||0),0),real=sum('real'),n=sum('count');
+  const pnl=ready&&(!held||mark)?real+(mark?.[2]||0):null;
+  const trades=list.flatMap(x=>x?.trades||[]),last=trades.at(-1);
+  const mode=prior?'도입 전':!ready?(a?.cash===null?'오전 정산 대기':'자료 대기'):held?(pos.decision?'매도 대기':done?'미청산':'보유'):pos?'매수 대기':done?'종료':stream?'감시':'저장';
+  const code=pos?.code||(done?last?.code:a?.focus),who=pos?.name||d?.names?.[code]||(done?last?.name:null);
+  const tile=$('view'+key);
+  tile.setAttribute('aria-pressed',deskKey===key);
+  const line=ready&&pnl!==null?profitQ(pnl)+' · '+pc(pnl/deskCash):held?'평가 대기':'—';
+  const text=key+' · '+label+'<b class="'+sign(pnl)+'">'+line+'</b><small>'+mode+(who?' · '+fmt(who):'')+(held?' '+Number(pos.qty)+'주':ready?' · 매도 '+n+'건':'')+'</small>';
+  if(tile._tile!==text){tile.innerHTML=text;tile._tile=text}
+  cards[key]={a,pos,ready,mark,real,n,pnl,trades,last,mode,code,who,held,wins:sum('wins'),signals:sum('signals'),trace:list.flatMap(x=>x?.trace||[])};
+ }
+ const {a,pos,ready,mark,real,n,pnl,trades,last,mode,code,who,held,wins,signals,trace}=cards[deskKey];
+ const rules=deskRules[deskKey],s=d?.states?.[code]||{},name=c=>d?.names?.[c]||'대기';
+ const note=$('deskNote'),detail=$('deskDetail');
+ note.textContent=d?'감시 목록 '+Object.keys(d.names||{}).length+'종목 · '+d.status+' '+tm(d.refresh)+' · 추가 감시 '+name(d.extra)+' · 호가 '+name(d.depth)+(d.blocked?.length?' · 일부 구독 보류':'')+(d.errors?' · 자료 오류 '+d.errors+'건':''):'';
+ if(!ready){
+  detail.innerHTML='<div class="reasonD">'+(prior?'이 날짜는 도입 전입니다. 아래 감시 후보는 선별 자료이며 모의매매 기록은 없습니다.':mode+' · '+(a?.cash===null?'오전 종료 기록과 잔고를 확인한 뒤 오후 매수를 시작합니다.':'정산과 수익률 표시를 보류합니다.'))+'</div><small>'+rules+'</small>';
+  return;
+ }
+ const reason=pos?(pos.why||(!held?'다음 체결 대기':mark?'평가 기준 '+wonQ(mark[1])+' · '+tm(mark[0]):'최근 평가 시세 대기')):done?(last?.reason||'해당 전략 매매 없음'):(a.wait||'D형 감시 후보 확인');
+ const title=pos?fmt(who)+(held?' '+Number(pos.qty)+'주':''):who?(done?'최근 기록 · ':'관찰 · ')+fmt(who):'진입 종목 없음';
+ const bar=Number.isFinite(s.share)?'<div class="deskBar"><small>10초 매수 체결 '+s.share+'%</small><small>매도 '+(100-s.share).toFixed(1)+'%</small></div><div class="barM"><i style="background:#63e6cb;flex:'+s.share+'"></i><i style="background:#ff8791;flex:'+(100-s.share)+'"></i></div>':'';
+ const money=Number.isFinite(s.value)?(s.value/1e8).toFixed(2)+'억원':'—';
+ const stats=code&&deskKey!=='D'&&!done?'<div class="metaD"><div><small>1분 거래대금</small><b>'+money+'</b></div><div><small>VWAP 대비</small><b>'+pc(s.vs/100)+'</b></div><div><small>'+(deskKey==='E'?'시초 상대량':deskKey==='G'?'10초 OFI':'호가 차이')+'</small><b>'+fmt(deskKey==='E'?(s.rv?s.rv+'배 · '+s.days+'일':'—'):deskKey==='G'?(s.ofi??'—'):pc(s.spread/100))+'</b></div></div>'+bar:'';
+ const picks=Object.entries(d?.states||{}).filter(([c,x])=>Number.isFinite(x.change)&&x.ask*1.003<=deskCash).sort((x,y)=>y[1].rank-x[1].rank).map(([c,x])=>({name:name(c),change:x.change,code:c}));
+ const graph=trace.length>1||picks.length?fastChart(trace,{},picks).replace('후보 등락률 · 선별 시점 기준','감시 종목 · 전일 대비'):'<small>첫 관측값 대기</small>';
+ const candidates=deskKey==='D'?'':picks.filter(x=>deskKey!=='G'||x.code===d.depth).slice(0,4).map(x=>{
+  const z=d.states[x.code];
+  return '<div class="rowD"><div>'+fmt(x.name)+'<small>'+tm(z.t)+' · 매도 호가</small></div><div>'+wonQ(z.ask)+'<small>가용 '+Math.floor(a.cash*1000/(1003*z.ask))+'주</small></div><div>'+fmt(z.why?.[deskKey]||'대기')+'</div></div>';
+ }).join('');
+ const rows=trades.slice(-12).reverse().map(x=>'<div class="rowD"><div><b>'+fmt(x.name)+'</b><small>'+tm(x.signal)+' 포착'+(x.share!=null?' · 매수 '+Number(x.share)+'%':'')+'</small></div><div>'+(x.qty?Number(x.qty)+'주 × '+wonQ(x.buy)+'<small>'+tm(x.entry)+' 매수</small>':'미체결')+'</div><div>'+(x.exit?'<b class="'+sign(x.pnl)+'">'+profitQ(x.pnl)+' · '+pc(x.pnl/x.cost)+'</b><small>'+tm(x.exit)+' '+wonQ(x.sell)+'</small>':'')+fmt(x.reason||x.why||mode)+'</div></div>').join('');
+ detail.innerHTML='<div class="boardD"><div class="panelD primaryD"><div class="deskBar"><b>'+deskKey+' · '+title+'</b><span class="statusD">'+mode+'</span></div>'+
+ '<small>당일 실현 + 평가</small><div class="valueD '+sign(pnl)+'">'+(pnl===null?'평가 보류':profitQ(pnl)+' · '+pc(pnl/deskCash))+'</div>'+
+ '<div class="metaD"><div><small>가용 현금</small><b>'+wonQ(a.cash)+'</b></div><div><small>실현 손익</small><b>'+profitQ(real)+'</b></div><div><small>보유 평가손익</small><b>'+(mark?profitQ(mark[2]):'—')+'</b></div></div>'+
+ (held?'<b>매수 '+tm(pos.entry)+' · '+wonQ(pos.buy)+' × '+Number(pos.qty)+'주</b>':'')+'<div class="reasonD">'+fmt(reason)+'</div>'+stats+'</div>'+
+ '<div class="panelD"><div class="deskBar"><h3>'+deskLabels[deskKey]+'</h3><small>포착 '+signals+' · 매도 '+n+' · 순이익 '+(n?((wins/n)*100).toFixed(1)+'%':'—')+'</small></div>'+graph+'<small>'+rules+'</small></div></div>'+
+ (candidates&&!held&&!done?'<div class="panelD" style="margin-bottom:10px"><h3>'+deskKey+'형 진입 판단</h3>'+candidates+'</div>':'')+
+ (rows?'<div class="panelD"><h3>'+deskKey+'형 최근 매매 · 거래별 순손익</h3><div class="ledgerM">'+rows+'</div></div>':'');
+}
 function fastChart(trace,market,items){
  if(trace.length<2){
   const observed=items.filter(r=>Number.isFinite(market[r.code]?.[2]));
@@ -1269,7 +1380,7 @@ function fastChart(trace,market,items){
  const pts=rows.map(([ts,v],i)=>(!i||ts-rows[i-1][0]>4?'M':'L')+(5+470*(ts-t)/Math.max(1,end-t))+','+y(v)).join(' ');
  const stroke=values.at(-1)<0?'#ff8791':'#63e6cb';
  return '<div class="flex"><small>계좌 손익 추이 · 최근 보유 구간</small><b>'+profitQ(values.at(-1))+'</b></div>'+
- '<svg class="chartD" role="img" aria-label="10만원 대비 손익 추이" viewBox="0 0 480 140" preserveAspectRatio="none">'+
+ '<svg class="chartD" role="img" aria-label="계좌 손익 추이" viewBox="0 0 480 140" preserveAspectRatio="none">'+
  [12,37,62,87,112].map(v=>'<path d="M5 '+v+'H475" stroke="#233c51"/>').join('')+
  '<path d="M5 '+y(0)+'H475" stroke="#9db6c7" stroke-dasharray="4 4"/><path d="'+pts+'" fill="none" stroke="'+stroke+'" stroke-width="2.5"/><circle cx="475" cy="'+y(values.at(-1))+'" r="4" fill="'+stroke+'"/>'+
  '<g fill="#bccfe0" font-size="12"><text x="5" y="136">'+tm(t)+'</text><text x="475" text-anchor="end" y="136">'+tm(end)+'</text></g></svg>';
@@ -1356,6 +1467,11 @@ function showBudget(){
  $('budgetState').style.color=live&&!missing?'#5ae6b7':'#ffc97e';
  const status=missing?'기록 일부 미수신 · 정산 보류':enabled?(all?'누적':'당일')+' · '+m+'분 보유 · '+source:'첫 체결 기록 대기';
  $('budgetState').textContent='전략별 '+wonQ(amount)+' · '+status;
+ try{paintDesk(parts,day,live)}catch{
+  $('deskTime').textContent='전략별 자료 확인 필요';
+  $('deskDetail').textContent='정산 보류';
+  for(const [k,label] of Object.entries(deskLabels))$('view'+k).textContent=k+' · '+label;
+ }
  try{paintFast(parts,day,live,missing)}catch{$('fastStamp').textContent='급등주 자료 확인 필요';$('fastPosition').textContent='표시 보류'}
  const accts={};
  $('budgetCards').innerHTML=ks.map((k,i)=>{
