@@ -170,6 +170,13 @@ class KisClient:
             },
         )
 
+    def market_topics(self):
+        return self._get("/uapi/domestic-stock/v1/quotations/news-title", "FHKST01011800", {
+            "FID_NEWS_OFER_ENTP_CODE": "", "FID_COND_MRKT_CLS_CODE": "", "FID_INPUT_ISCD": "",
+            "FID_TITL_CNTT": "", "FID_INPUT_DATE_1": "", "FID_INPUT_HOUR_1": "",
+            "FID_RANK_SORT_CLS_CODE": "", "FID_INPUT_SRNO": "",
+        })
+
     def affordable_movers(self):
         return self._get("/uapi/domestic-stock/v1/ranking/fluctuation","FHPST01700000",{
             "FID_COND_MRKT_DIV_CODE":"J", "FID_COND_SCR_DIV_CODE":"20170",

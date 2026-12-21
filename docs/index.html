@@ -286,12 +286,13 @@ header{top:54px}
 #fastDesk .rowD>div:last-child{text-align:right}
 #fastDesk .rowD small,#fastDesk .metaD small{display:block;color:var(--fmut);font-size:11px}
 #fastDesk .rowD i{display:block;border-radius:3px;height:4px;background:currentColor;margin:4px 0}
-#fastDesk .clipD{max-height:330px;overflow:auto;scrollbar-width:thin}
+#fastDesk .clipD{max-height:330px;overflow:auto;scrollbar-width:thin;padding-right:7px}
 #fastDesk .chartD{height:139px;display:block;width:100%;margin-top:5px}
 #fastDesk summary{font-size:13px;color:#9adce7;padding:7px 0}
 #fastDesk a{color:#ade3ff;text-decoration:underline;text-underline-offset:3px}
 #fastDesk .newsD{display:grid;grid-template-columns:1fr 1.6fr;gap:12px;padding:7px 0;font-size:13px}
 #fastDesk .newsD a{display:block;margin:4px 0}
+#fastDesk #heldABC:not(:empty){color:#cbdbe9;background:#0b1724;padding:10px;margin-top:12px;border-radius:8px;font-size:13px}
 #fastDesk .panelD h3{font-size:16px;margin:0}
 @media(max-width:840px){#fastDesk .boardD,#fastDesk .newsD{grid-template-columns:minmax(0,1fr)}#fastDesk .panelD{padding:12px}#fastDesk .rowD{font-size:12px;gap:6px}#fastDesk .metaD{gap:5px}#fastDesk .valueD{font-size:24px}}
 </style>
@@ -318,7 +319,7 @@ KIS 상승률·거래대금·수급 자료에서 가격과 업종 분산을 고�
 비용 포함 거래 수익률 +1% 또는 −0.8%, 매수가 위 고점에서 0.5% 하락, 보유 10초 뒤 매수 비중 42% 미만, 180초 경과 또는 구간 종료 15초 전 중 먼저 확인된 조건의 다음 초 이후 첫 체결로 정산합니다. 실제 체결 공백으로 청산이 늦어지거나 미청산될 수 있습니다. 호가 잔량과 슬리피지는 반영하지 않습니다.</small></details>
 </div>
 <div class="tapeD" id="fastMarkets"></div>
-<details open class="panelD" style="margin-top:8px"><summary>외국인 가집계 · 국내 공시 · 제외 종목</summary><div id="fastNews" class="newsD"></div></details>
+<details open class="panelD" style="margin-top:8px"><summary>외국인 가집계 · 국내 이슈와 공시 · 제외 종목</summary><div id="fastNews" class="newsD"></div></details>
 </div>
 <div id="lab15">
 <div class="flex"><h3>매도 전략 비교</h3><small>15개 독립 모의계좌 · 각 10만 원</small></div>
@@ -1301,21 +1302,28 @@ function paintFast(parts,day,live,missing){
  const msg=missing?'수집 기록을 대조하고 있습니다.':!fast?(day==='2026-12-21'?'선택일에는 급등주 계좌가 운영되지 않았습니다. 후보는 다음 감시용입니다.':d?'급등주 수집 자료 없음 · 실시간 감시 미확인':'동시 감시 종목의 실제 체결을 기다립니다.'):
  !ready?'오전 잔액을 확인할 때까지 진입 보류':h?(h.why?'매도 조건 · '+E(h.why)+' '+tm(h.decision)+' 이후 체결 대기':'매수 '+tm(h.entry)+' · 목표 +1% / 손절 −0.8% · 180초 한도')+(d?.closed?' · 미청산':''):
  active?'포착 '+tm(active.signal)+' · 다음 초 체결 대기':d?.closed?'보유 없음 · 당일 청산 '+sold.length+'건':!open?'실시간 연결 대기 · 마지막 기록 표시':lead?'보유 없음 · '+E(lead.name)+' · '+E(leadState||'체결 대기'):'선정된 종목 없음';
- put('fastPosition','<div class="flex"><span class="statusD '+(open?'hotD':'')+'">'+mode+'</span><small>'+(ready?'가용 '+wonQ(fast.cash):'자동 모의매매')+'</small></div>'+
+ if(!fast&&lead&&!missing&&plan?.stamp){
+  const qty=Math.floor(1e8/(lead.price*1003));
+  put('fastPosition','<div class="flex"><span class="statusD">'+mode+'</span><small>10만원 모의투자 · 매수 전</small></div>'+
+   '<div style="margin:12px 0"><b class="valueD">'+title+'</b></div>'+
+   '<div class="metaD">'+meta('선별 시점 가격',wonQ(lead.price))+meta('예상 수량',qty+'주')+meta('비용 포함 예상액',wonQ(Math.ceil(lead.price*qty*1003/1000)))+
+   meta('외인 가집계',fmt(lead.foreign))+meta('거래대금',val(lead.value))+meta('감시 후보',items.length+'종목')+'</div><div class="reasonD">'+msg+'</div>');
+ }else put('fastPosition','<div class="flex"><span class="statusD '+(open?'hotD':'')+'">'+mode+'</span><small>'+(ready?'가용 '+wonQ(fast.cash):'자동 모의매매')+'</small></div>'+
  '<div style="margin:10px 0"><b class="valueD">'+title+'</b></div>'+
  '<div class="flex"><small>당일 총손익</small><b class="valueD '+(ready&&equity!=null?sign(equity):'')+'">'+(ready&&equity!=null?profitQ(equity)+' · '+pc(equity/100000):h?'평가 시세 대기':'—')+'</b></div>'+
  '<div class="metaD">'+meta('매수가',h?wonQ(h.buy):'—')+meta('현재가',mark?wonQ(mark[1]):'—')+meta('평가손익',mark?profitQ(mark[2]):'—')+
  meta('실현손익',ready?profitQ(pnl):'—')+meta('매도 / 수익 거래',ready?sold.length+' / '+sold.filter(x=>x.pnl>0).length:'—')+meta('보유 수량',ready?(h?.qty||0)+'주':'—')+'</div><div class="reasonD">'+msg+'</div>');
  put('fastGraph',fastChart(today.flatMap(p=>p.trace||[]),scan,items));
- $('fastTitle').textContent=fast?'급등 감시 · '+items.length+'종목':'다음 감시 후보';
+ $('fastTitle').textContent=fast?'급등 감시 · '+items.length+'종목':'다음 감시 후보 · '+items.length+'종목';
  $('fastCount').textContent=plan?.stamp?'선별 '+when:'선별 자료 대기';
  put('fastGuide','<small>'+(plan?.stamp?'원본 '+plan.total+'종목 → 비용 포함 가능 '+plan.eligible+'종목 · 상승률 자료 '+plan.movers+'종목<br>':'')+
  (fast?'30초 상승폭 · 추정 거래대금 · 매수 체결 비중':'선별 시점 등락률 · 10만원 기준 예상 수량')+'</small>');
  const row=(a,b,c)=>'<div class="rowD"><div>'+a+'</div><div>'+b+'</div><div>'+c+'</div></div>';
  put('fastRows',items.map(r=>{
    const s=scan[r.code]||[],price=s[5]||r.price,share=s[4];
+   const tags=plan?.topics?.tags?.[r.code];
    const why=r.veto||s[0]||'체결 대기';
-   return row('<b>'+E(r.name)+'</b><small>'+E(r.sector)+' · '+E(r.code)+'</small><small>외인 '+fmt(r.foreign)+'</small>',
+   return row('<b>'+E(r.name)+'</b><small>'+E(r.sector)+' · '+E(r.code)+'</small><small>외인 '+fmt(r.foreign)+'</small>'+(tags?.length?'<small>이슈 · '+E(tags.join(' / '))+'</small>':''),
      '<b>'+wonQ(price)+'</b><small>'+(s[5]?tm(s[1]):'선별가')+' · '+Math.floor(1e8/(price*1003))+'주</small><small>'+(fast?val(s[3]):'거래 '+val(r.value))+'</small>',
      '<b class="'+sign(fast?s[2]:r.change)+'">'+(fast?s[2]==null?'—':pc(s[2]/100):pc(r.change/100))+'</b>'+
      (share==null?'':'<small>매수 '+share+'%</small><i class="upD" style="width:'+share+'%"></i>')+
@@ -1329,7 +1337,9 @@ function paintFast(parts,day,live,missing){
  put('fastMarkets',Object.entries({kospi:'코스피',kosdaq:'코스닥',nasdaq:'나스닥',sp500:'S&P 500',sox:'미국 반도체',nvidia:'엔비디아',tesla:'테슬라',usdkrw:'달러/원'}).map(([k,n])=>'<span>'+n+' <b class="'+sign(signals[k])+'">'+pc(signals[k]/100)+'</b></span>').join(''));
  const stockFlow=(arr)=>arr?.map(([v,n])=>E(n)+' <b class="'+sign(v)+'">'+fmt(v)+'</b>').join(' · ')||'미수신';
  const notices=(plan?.news||[]).filter(x=>/^\d{14}$/.test(x.id)).map(x=>'<a target="_blank" rel="noopener noreferrer" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo='+x.id+'">'+E(x.name)+' · '+E(x.title)+'</a>');
- put('fastNews','<div><b>순매수</b><br>'+stockFlow(plan?.buy)+'<br><b>순매도</b><br>'+stockFlow(plan?.sell)+'<br><small>KIS 가집계 · 수량 순 · 선별 시점 '+when+' KST<br>해외 시황은 선별 시점 일봉 기준</small></div><div><b>DART 최근 공시</b>'+
+ const issues=plan?.topics;
+ const themes=issues?.n?'당일 제목 '+issues.n+'건 중 '+(issues.top.map(([name,n])=>E(name)+' '+n+'건').join(' · ')||'일치한 키워드 없음'):'당일 자료 미수신';
+ put('fastNews','<div><b>순매수</b><br>'+stockFlow(plan?.buy)+'<br><b>순매도</b><br>'+stockFlow(plan?.sell)+'<br><small>KIS 가집계 · 수량 순 · 선별 시점 '+when+' KST<br>해외 시황은 선별 시점 일봉 기준</small></div><div><b>국내 이슈 · KIS 시황·공시 키워드</b><br>'+themes+'<br><small>제목 내 언급 횟수 · 매매 신호와 별개</small><br><b>DART 최근 공시</b>'+
  (notices.join('')||'<br>'+(plan?.news?'수집된 당일 공시 없음':'공시 미수신'))+'<br><small>제외 · '+((plan?.excluded||[]).map(r=>E(r.name)+' '+E(r.veto)).join(' / ')||'표시할 기록 없음')+'</small></div>');
 }
 
@@ -1357,10 +1367,12 @@ function showBudget(){
   return '<article><div class="flex"><b style="color:'+colors[i]+'">'+k+'형</b><small>순이익 거래 '+a.wins+' / '+a.n+'</small></div><div class="money">'+(enabled?wonQ(a.cash):'—')+' <small>가용 현금</small></div>'+
    (enabled?'<b style="color:'+(total==null?'inherit':total>=0?'#68edc5':'#ff9292')+'">'+summary+'</b><br>실현 '+profitQ(a.pnl)+(h?' · 평가 '+(floating==null?'—':profitQ(floating)):''):'정산 대기')+'<br><small>'+(h?escQ(h.name)+' '+h.qty+'주 · 매도 확인 대기':a.logs.length?'최근 '+escQ(a.logs.at(-1).name)+' '+a.logs.at(-1).qty+'주':'보유 없음')+'<br>예산 초과 '+a.blocked+' · 중복 '+a.busy+' · 시간 제외 '+a.expired+'</small></article>';
  }).join('');
- $('heldABC').textContent=ks.filter(k=>accts[k].holding).map(k=>{
+ const abcHeld=ks.filter(k=>accts[k].holding).map(k=>{
   const h=accts[k].holding;
   return k+'형 '+m+'분 · '+h.name+' '+h.qty+'주 · 매수 '+wonQ(h.buy)+' · 평가 '+(live&&h.mark!=null?profitQ(h.mark):'시세 대기')+' · 실현 '+profitQ(accts[k].pnl);
  }).join(' / ');
+ $('heldABC').textContent=enabled?'ABC · '+wonQ(amount)+'씩 · '+m+'분 · '+(all?'누적':'당일')+' ｜ '+(abcHeld||'보유 없음')+
+  ' ｜ '+ks.map(k=>k+'형 실현 '+profitQ(accts[k].pnl)+(accts[k].blocked?' (예산 초과 '+accts[k].blocked+'건)':'')).join(' · '):'ABC 기록 확인 중';
  const a=accts[kind],syms=parts.at(-1)?.symbols||{},watch=new Set(Object.values(pairs).flat());
  const items=lastPayload?.items||[],listed=new Set();
  const rows=[...items,...(lastPayload?.searchItems||[]).filter(x=>syms[x.code]||watch.has(x.name))].filter(x=>{

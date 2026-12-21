@@ -189,6 +189,7 @@ def run_fetch_kis_supply(args: argparse.Namespace) -> int:
             ("foreign_institution_sell_0000", lambda: client.foreign_institution_total(investor="1",net_buy=False)),
             ("affordable_movers", client.affordable_movers),
             ("affordable_turnover", lambda: client.volume_rank(affordable=True)),
+            ("market_topics", lambda: client.market_topics()),
         ):
             try:
                 time.sleep(args.delay)

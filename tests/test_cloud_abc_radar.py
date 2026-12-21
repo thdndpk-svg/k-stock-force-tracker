@@ -55,6 +55,11 @@ class RadarTest(unittest.TestCase):
             self.assertEqual(len(p['picks']),2)
             self.assertIsNone(p['news'])
 
+    def test_topics(self):
+        row=dict(data_dt='20261221',hts_pbnt_titl_cntt='반도체 수주',iscd1='123456')
+        result=r.market_topics([row,row,dict(row,data_dt='20261219',hts_pbnt_titl_cntt='실적')],'20261221',{'123456':{}})
+        self.assertEqual(result,dict(n=1,top=[('반도체',1),('수주',1)],tags={'123456':['반도체','수주']}))
+
     def test_disclosures(self):
         raw='<rss><channel><item><title>(코스닥)테스트 - 유상증자결정</title><link>https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261221000111</link></item></channel></rss>'.encode()
         self.assertEqual(r.filings(raw,'2026-12-21')[0]['name'],'테스트')

@@ -22,6 +22,8 @@ US = {r.sector:r.us_keys for r in THEME_RULES}
 def filings(raw, day):
     if b'<!DOCTYPE' in raw.upper():
         raise ValueError('xml')
+    if re.search(br'encoding=["\'](?:euc-kr|ks_c_5601-1987|cp949)',raw[:150],re.I):
+        raw=raw.decode('cp949')
     root = ET.fromstring(raw)
     if not root.tag.lower().endswith('rss'):
         raise ValueError('not rss')
@@ -76,6 +78,25 @@ def shortlist(market, flows, signals, news, fixed):
     return chosen+[r for r in candidates if r['code'] in fixed and not r['veto']],candidates
 
 
+def market_topics(rows,day,market):
+    # Return only derived, deduplicated topic counts and codes. No article texts.
+    labels='반도체 인공지능 로봇 바이오 제약 전력 원전 배터리 이차전지 2차전지 조선 방산 자동차 금융 화장품 게임 통신 건설 항공 에너지 증권 금리 환율 코스피 코스닥 외국인 기관 투자주의 수주 계약 실적 배당 자사주 유상증자 감자 상장폐지 거래정지'.split()
+    seen=set()
+    counts=Counter()
+    tags={}
+    for row in rows:
+        if row.get('data_dt')!=day:continue
+        title=' '.join(str(row.get('hts_pbnt_titl_cntt') or '').split())
+        if not title or title in seen:continue
+        seen.add(title)
+        hits=[k for k in labels if k in title]
+        counts.update(hits)
+        for i in range(1,6):
+            code=str(row.get('iscd'+str(i),'')).strip()
+            if code in market and hits:tags.setdefault(code,hits[:2])
+    return dict(n=len(seen),top=counts.most_common(6),tags=tags)
+
+
 def build(payload,folder,now):
     from kis_supply import load_market_csv_rows,aggregate_supply_rows,output_rows
     from cloud_abc import NAMES
@@ -117,16 +138,24 @@ def build(payload,folder,now):
     signals={k:round(float(x['change_pct']),3) for k,x in payload.get('signals',{}).items()
              if not x.get('error') and isinstance(x.get('change_pct'),(float,int)) and math.isfinite(x['change_pct'])}
     try:
-        with urlopen('https://dart.fss.or.kr/api/todayRSS.xml',timeout=4) as f:
-            news=filings(f.read(700000),now.date().isoformat())
-    except Exception:
+        with urlopen('https://dart.fss.or.kr/api/todayRSS.xml',timeout=7) as f:
+            news=filings(f.read(2000000),now.date().isoformat())
+    except Exception as exc:
+        print("RSS status",type(exc).__name__,getattr(exc,"code",""))
         news=None
+    topics={}
+    file=folder/'kis_raw'/'market_topics.json'
+    try:
+        if file.exists() and abs(now.timestamp()-file.stat().st_mtime)<=1800:
+            topics=market_topics(output_rows(json.loads(file.read_text())),now.strftime('%Y%m%d'),market)
+    except Exception:
+        topics={}
     picks,pool=shortlist(market,flows,signals,news or [],NAMES)
     def leaders(direction):
         a=[(v['foreign'],market[c]['name']) for c,v in flows.items()
            if c in market and direction*v.get('foreign',0)>0]
         return sorted(a,reverse=direction>0)[:5]
-    return dict(stamp=int(now.timestamp()),total=len(market),movers=len(mover_codes),eligible=len(pool),picks=picks,
+    return dict(stamp=int(now.timestamp()),topics=topics,total=len(market),movers=len(mover_codes),eligible=len(pool),picks=picks,
                 excluded=[x for x in pool if x['veto']][:8],signals=signals,news=None if news is None else news[:8],
                 buy=leaders(1),sell=leaders(-1),sellReceived=sell)
 
