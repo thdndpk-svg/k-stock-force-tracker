@@ -422,6 +422,12 @@ def approval(futures_only=False):
     return token,31000 if paper else 21000
 
 
+async def retry_candidate(ws,token,code):
+    # Retry only an explicitly rejected, temporary subscription on this socket.
+    await ws.send(json.dumps({"header":{"approval_key":token,"custtype":"P","tr_type":"1","content-type":"utf-8"},
+        "body":{"input":{"tr_id":TR,"tr_key":code}}}))
+
+
 async def feed(e,day,probe=False,futures_only=False):
     from websockets.asyncio.client import connect
     token,port=await asyncio.to_thread(approval,futures_only)
@@ -440,6 +446,8 @@ async def feed(e,day,probe=False,futures_only=False):
                 await ws.send(json.dumps(msg))
                 await asyncio.sleep(.08)
         pending=set()
+        retry_at={}
+        retried=set()
         kr_ack=futures_only
         if futures_only or (not separate() and not e.us.disabled):
             for code in overseas.CONTRACTS:
@@ -451,6 +459,12 @@ async def feed(e,day,probe=False,futures_only=False):
         desk=e.budget.desk if not probe and not futures_only else None
         if desk:e.extra_sender=asyncio.create_task(momentum.subscribe_extra(desk,ws,token))
         while time.time()<e.end:
+            if retry_at:
+                due=min(retry_at,key=retry_at.get)
+                if time.monotonic()>=retry_at[due]:
+                    del retry_at[due]
+                    retried.add(due)
+                    await retry_candidate(ws,token,due)
             try:raw=await asyncio.wait_for(ws.recv(),timeout=5 if probe and kr_ack else 45)
             except asyncio.TimeoutError:
                 if probe and kr_ack:return
@@ -488,8 +502,16 @@ async def feed(e,day,probe=False,futures_only=False):
                               error if error.isalnum() and len(error)<=12 else "",flush=True)
                 elif data["header"]["tr_id"]==TR and data["header"].get("tr_key") in e.budget.extra:
                     if data.get("body",{}).get("rt_cd")!="0":
-                        if e.budget.radar:e.budget.radar.rejected.add(data["header"]["tr_key"])
+                        code=data['header']['tr_key']
+                        if e.budget.radar:e.budget.radar.rejected.add(code)
+                        reason=str(data.get('body',{}).get('msg1','')).lower()
+                        if code not in retried and any(x in reason for x in ('일시적','잠시 후','timeout','temporar')):
+                            retry_at.setdefault(code,time.monotonic()+5)
                         print("Extra candidate unavailable",flush=True)
+                    else:
+                        code=data['header']['tr_key']
+                        retry_at.pop(code,None)
+                        if e.budget.radar:e.budget.radar.rejected.discard(code)
                 elif data.get("body",{}).get("rt_cd")!="0":
                     raise ValueError("subscription")
                 elif probe and data["header"]["tr_id"]==TR:
@@ -506,6 +528,8 @@ async def feed(e,day,probe=False,futures_only=False):
                     e.us.feed(raw,time.time())
                 elif not futures_only:
                     for code,when,price,vol,flat,flow,info in ticks(raw,day,True,desk.names if desk else e.budget.extra,True,True):
+                        if code in retry_at:retry_at.pop(code)
+                        if e.budget.radar:e.budget.radar.rejected.discard(code)
                         e.trade(code,when,price,vol,time.time(),flat,flow,info)
 
 
@@ -521,10 +545,36 @@ async def futures_reader(e,day):
             await asyncio.sleep(65)
 
 
+class SilentFeed(TimeoutError):
+    pass
+
+
+async def guarded_feed(e,day):
+    # Foreign quotes and heartbeats can mask a stalled domestic socket.
+    started = max(e.begin, int(time.time()))
+    task = asyncio.create_task(feed(e,day))
+    try:
+        while not task.done():
+            done,_ = await asyncio.wait({task},timeout=1)
+            if done or time.time()>=e.end:
+                break
+            now=int(time.time())
+            if now-max(started,e.last_tick)>=15:
+                raise SilentFeed("domestic feed silent")
+        if task.done():
+            await task
+            if time.time()<e.end:
+                raise ConnectionError("early close")
+    finally:
+        task.cancel()
+        await asyncio.gather(task,return_exceptions=True)
+
+
 async def reconnect(e,day):
     while time.time()<e.end:
         try:
-            try:await feed(e,day)
+            before=e.received
+            try:await guarded_feed(e,day)
             finally:
                 if e.extra_sender:
                     e.extra_sender.cancel()
@@ -535,7 +585,11 @@ async def reconnect(e,day):
             if not e.received and not separate():e.us.disabled=True
             e.reset()
             e.reconnects+=1
-            await asyncio.sleep(65)
+            # Only retry a previously productive connection quickly. Respect
+            # authorization limits on failed starts and repeated failures.
+            fast=e.received-before>=100 or (isinstance(err,SilentFeed) and e.reconnects==1)
+            delay=3 if fast and not isinstance(err,(ValueError,RuntimeError,KeyError)) else 65
+            await asyncio.sleep(delay)
 
 
 async def monitor_mobile(e,day):
@@ -592,7 +646,14 @@ async def session(day,part):
     e=Engine(start,end)
     e.budget.part=part
     try:
-        plan=await asyncio.to_thread(abc_radar.read_plan,time.time(),early)
+        for attempt in range(3):
+            try:
+                plan=await asyncio.to_thread(abc_radar.read_plan,time.time(),early)
+                if plan and plan.get('picks'):break
+            except Exception:
+                if attempt==2:raise
+            if time.time()>=start-7 or attempt==2:raise ValueError("no screen")
+            await asyncio.sleep(1)
         selected={x['code']:(x['name'],x['sector']) for x in plan['picks'] if x['code'] not in NAMES}
         if len(selected)>abc_radar.LIMIT or not plan['picks']:raise ValueError("empty pool")
         e.budget.radar=abc_radar.Radar(plan)
@@ -666,6 +727,8 @@ async def session(day,part):
     async def save_budget(closed):
         nonlocal last_budget
         payload=e.budget.result()
+        if e.budget.radar:
+            payload['rejected']=sorted(e.budget.radar.rejected)
         if closed:
             # Independent audit of realized returns without adding raw quotes.
             payload['exit15']=[[row[1],row[2],[
@@ -677,23 +740,54 @@ async def session(day,part):
             last_budget=payload
         except Exception as err:
             print("Budget save unavailable",type(err).__name__,flush=True)
-            if closed:raise
+            raise
 
     async def save(data):
-        try:
-            seed=await asyncio.to_thread(publish,day,part,data,False)
-            if seed is not None and seed!=e.lab.seed:
-                e.lab.seed=seed
-                e.lab.dirty=True
-        except Exception as err: print("Snapshot unavailable",type(err).__name__)
-        await save_budget(False)
+        # Retry only failed outputs. publish consumes _lab15, so pass a fresh copy.
+        pending={'book','budget'}
+        for delay in (0,3,10):
+            if delay:
+                if time.time()+delay>=end:break
+                await asyncio.sleep(delay)
+            if 'book' in pending:
+                try:
+                    seed=await asyncio.to_thread(publish,day,part,dict(data),False)
+                    if seed is not None and seed!=e.lab.seed:
+                        e.lab.seed=seed
+                        e.lab.dirty=True
+                    pending.remove('book')
+                except Exception as err:print("Snapshot unavailable",type(err).__name__)
+            if 'budget' in pending:
+                try:
+                    await save_budget(False)
+                    pending.remove('budget')
+                except Exception as err:print("Budget retry",type(err).__name__)
+            if not pending:return
+        print("Unconfirmed output",sorted(pending),flush=True)
 
     watcher=asyncio.create_task(monitor_mobile(e,day)) if day=="2026-12-21" and relay else None
     next_save=start if relay else start+45
+    watch_error=None
     while time.time()<end:
         now=int(time.time())
         if now>=start and now!=e.last:
             e.sample(now)
+            # Never restart the benchmark for an H-only ledger fault.
+            if part=='am':
+                trial=desk.trial
+                fault='no-preopen' if not trial else trial.invalid
+                if trial and not fault:
+                    for a in trial.books.values():
+                        if not a.position and a.cash!=a.amount+sum(x.get('pnl',0) for x in a.trades):
+                            trial.invalid=fault='H-balance'
+                            break
+                if fault and fault!=watch_error:
+                    print("H audit pending",fault,flush=True)
+                    next_save=min(next_save,now)
+                watch_error=fault
+            if relay and sender.done():
+                if not sender.cancelled():sender.exception()
+                sender=asyncio.create_task(relay.run())
             if relay:
                 try: relay.sample(e,now)
                 except Exception as exc: print("Frame dropped",type(exc).__name__)

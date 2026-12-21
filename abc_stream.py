@@ -110,7 +110,7 @@ class Relay:
                         try: packet=await asyncio.wait_for(self.queue.get(),1)
                         except asyncio.TimeoutError: continue
                         if time.time()-json.loads(packet["msg"])["sec"]>=2: continue
-                        await send(ws,"broadcast",dict(type="broadcast",event="frame",payload=packet),"f")
+                        await asyncio.wait_for(send(ws,"broadcast",dict(type="broadcast",event="frame",payload=packet),"f"),5)
                         await reply(ws,"f")
             except Exception as exc:
                 print("ABC relay retry",type(exc).__name__,flush=True)

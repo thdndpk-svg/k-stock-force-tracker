@@ -80,6 +80,32 @@ def mobile(day):
         finally:browser.close()
 
 
+def check_paper(tape,day,part,now):
+    start,end=window(day,part)
+    if now>=end and not tape.get('closed'):return 'paper-unclosed'
+    if min(end,now)-(tape.get('asof') or 0)>210:return 'paper-stale'
+    if part!='am':return
+    desk=tape.get('desk') or {}
+    h=desk.get('preopen') or {}
+    if h.get('reason') or h.get('version')!=1:return 'H-unavailable'
+    if not 0<h.get('stamp',0)<=h.get('frozen',0)<start:return 'H-time'
+    rows=h.get('rows',[])
+    n=h.get('top',0)
+    codes={r['code'] for r in rows[:n]}
+    if not n or n!=min(5,len(rows)) or len(codes)!=n:return 'H-rank'
+    if codes.intersection(tape.get('rejected',[])):return 'H-rejected'
+    if not any(r.get('seen') for r in rows[:n]):return 'H-no-quotes'
+    for key in ('topAccount','all'):
+        a=h.get(key) or {}
+        if a.get('base')!=100000 or not 0<=a['wins']<=a['count']<=a['buys']<=a['signals']:
+            return 'H-account'
+        if key=='topAccount' and any(x['code'] not in codes for x in a['trades']):return 'H-universe'
+        if not a['held'] and a['cash']!=100000+a['real']:return 'H-balance'
+        if a['held'] and now>=end:return 'H-unsettled'
+        if any(x.get('exit') and not x['signal']<x['entry']<x['exit'] for x in a['trades']):
+            return 'H-fill-order'
+
+
 def check(now):
     interval=slot(now)
     if not interval:return None
@@ -87,9 +113,15 @@ def check(now):
     book=get('abc20.json')
     issue=validate(book,day,part,closed,now)
     if issue:return issue
+    tape=get(f'abc-budget-{day}-{part}.json')
+    issue=check_paper(tape,day,part,now)
+    if issue:return issue
     if not closed:return mobile(day)
     for half in ('am','pm'):
         tape=get(f'abc-budget-{day}-{half}.json')
+        if half=='am':
+            issue=check_paper(tape,day,half,now)
+            if issue:return issue
         if not tape.get('closed') or 'exit15' not in tape:return 'audit-incomplete'
         from abc_budget import paper_orders
         rows=book[day]['parts'][half]['data']['lab15']['accounts']
