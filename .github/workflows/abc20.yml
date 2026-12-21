@@ -20,6 +20,8 @@ permissions:
 concurrency:
   group: abc20-krx
   cancel-in-progress: false
+# One recovery push from the known pre-open head, serialized with scheduled runs.
+# All later pushes keep probe-only behavior.
 jobs:
   plan:
     if: github.ref == 'refs/heads/main'
@@ -34,9 +36,9 @@ jobs:
       - run: python3 -m unittest discover -s tests -p 'test_cloud_abc*.py'
       - id: date
         run: python3 cloud_abc.py plan
-      - if: github.event_name == 'push' || inputs.mode == 'probe'
+      - if: (github.event_name == 'push' && github.event.before != 'a9b37f2d1ff46537a4cedd0538db1976fd565e7e') || inputs.mode == 'probe'
         run: "python3 -m pip install --only-binary=:all: websockets==16.0"
-      - if: github.event_name == 'push' || inputs.mode == 'probe'
+      - if: (github.event_name == 'push' && github.event.before != 'a9b37f2d1ff46537a4cedd0538db1976fd565e7e') || inputs.mode == 'probe'
         name: Check KIS subscription only
         env:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
@@ -45,11 +47,11 @@ jobs:
           KIS_FUTURES_APP_SECRET: ${{ secrets.KIS_FUTURES_APP_SECRET }}
           KIS_VIRTUAL: ${{ secrets.KIS_VIRTUAL || 'true' }}
         run: python3 cloud_abc.py probe
-      - if: (github.event_name == 'push' || inputs.mode == 'probe') && hashFiles('abc_relay.json') != ''
+      - if: ((github.event_name == 'push' && github.event.before != 'a9b37f2d1ff46537a4cedd0538db1976fd565e7e') || inputs.mode == 'probe') && hashFiles('abc_relay.json') != ''
         run: python3 -c "import asyncio, abc_stream; asyncio.run(abc_stream.probe())"
   am:
     needs: plan
-    if: needs.plan.outputs.day != '' && (github.event_name == 'schedule' || inputs.mode == 'session')
+    if: needs.plan.outputs.day != '' && (github.event_name == 'schedule' || inputs.mode == 'session' || (github.event_name == 'push' && github.event.before == 'a9b37f2d1ff46537a4cedd0538db1976fd565e7e' && github.run_attempt == '1' && needs.plan.outputs.day == '2026-12-21'))
     runs-on: ubuntu-latest
     timeout-minutes: 215
     permissions:
@@ -77,7 +79,7 @@ jobs:
         run: python3 -u cloud_abc.py am "$DAY"
   pm:
     needs: [plan, am]
-    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.day != '' && (github.event_name == 'schedule' || inputs.mode == 'session')
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.day != '' && (github.event_name == 'schedule' || inputs.mode == 'session' || (github.event_name == 'push' && github.event.before == 'a9b37f2d1ff46537a4cedd0538db1976fd565e7e' && github.run_attempt == '1' && needs.plan.outputs.day == '2026-12-21'))
     runs-on: ubuntu-latest
     timeout-minutes: 345
     permissions:
@@ -104,7 +106,7 @@ jobs:
           DAY: ${{ needs.plan.outputs.day }}
         run: python3 -u cloud_abc.py pm "$DAY"
   relay-check:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.mode == 'probe')
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && github.event.before != 'a9b37f2d1ff46537a4cedd0538db1976fd565e7e') || inputs.mode == 'probe')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
