@@ -298,6 +298,30 @@ header{top:54px}
 </style>
 <div id="fastDesk">
 <style>
+#eventsDesk{border:1px solid #2b465c;border-radius:13px;padding:13px 16px;background:linear-gradient(115deg,#102736,#0c1726 70%);margin-bottom:15px;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+#eventsDesk .evtGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:9px 0}
+#eventsDesk .evtGrid>div{border-left:2px solid #3ba997;padding:2px 10px}
+#eventsDesk .evtGrid>div:nth-child(2){border-color:#729fdf}
+#eventsDesk .evtGrid>div:nth-child(3){border-color:#af8dea}
+#eventsDesk b{font-size:14px}
+#eventsDesk .evtLine{padding:7px 0;border-bottom:1px solid #24394c}
+#eventsDesk .evtLine small{display:block;color:#9eb7ca}
+#eventImpact{color:#80ecd7}
+#eventsDesk .evtWarn{color:#ffd397}
+#eventsDesk .evtSource{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+#eventsDesk .evtSource span{background:#192b40;padding:4px 7px;border-radius:6px;font-size:11px}
+@media(max-width:700px){#eventsDesk{padding:10px}#eventsDesk .evtGrid{grid-template-columns:1fr;gap:4px}#eventsDesk #eventHeadline>div{display:grid;grid-template-columns:90px 1fr;gap:5px;padding:2px 7px}#eventsDesk #eventHeadline>div>div{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}}
+</style>
+<section id="eventsDesk" aria-label="전 거래일 이후 시장 이슈">
+ <div class="flex"><h3>공시와 시장 이슈</h3><small id="eventTime">수집 기록 확인 중</small></div>
+ <div id="eventHeadline" class="evtGrid"></div>
+ <div id="eventImpact"></div>
+ <details id="eventMore"><summary>종목별 반영 근거 · 발표 시각 · 수집 상태</summary>
+ <div id="eventRows"></div>
+ <small>한국시간 기준 · 공시와 뉴스는 수집한 범위만 집계합니다. 종목별 주요 공시는 4점, 단일 종목 시황과 미국 업종 연관은 각각 2점까지, 합계 최대 6점입니다. 정정·주의 문구는 가점을 보류하고 위험 공시는 신규 진입을 보류합니다. 점수는 감시 우선순위에 쓰며 수익 확률을 뜻하지 않습니다.</small></details>
+</section>
+
+<style>
 #paperCompare{margin-bottom:18px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #paperCompare .deskBar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 #paperCompare .deskBar strong{font-size:18px}
@@ -1297,6 +1321,55 @@ async function budgetLoad(){
  }
  if(token===serial)showBudget();
 }
+function eventTimeText(t,dayOnly=false){
+ if(!Number.isFinite(t)||t<=0||t>4102444800)return '시각 미확인';
+ const s=new Date(t*1000+32400000).toISOString();
+ return s.slice(5,10)+(dayOnly?' 날짜만':' '+s.slice(11,19));
+}
+function eventReason(x){
+ const ctx=x.evidence||x.context;
+ if(!ctx?.reasons?.length)return '';
+ const order=x.order?.length===2?' · '+Number(x.order[0])+'위 → '+Number(x.order[1])+'위':'';
+ return '<small style="color:#85dcca">'+(ctx.hold?'공시 확인 필요':'이슈 +'+Number(ctx.points)+'점')+order+' · '+escQ(ctx.reasons.map(z=>z.src+' '+z.label).join(' / '))+'</small>';
+}
+function paintEvents(parts,day,live){
+ const last=parts.filter(r=>r.day===day).at(-1);
+ const saved=last?.fast?.plan||(last?.desk?.brief?{brief:last.desk.brief}:null);
+ const upcoming=(!day||day===latest())&&(!saved||book[day]?.closed)&&lastPayload?.radar?.brief?.checked>(saved?.brief?.checked||0);
+ const plan=upcoming?lastPayload.radar:saved,b=plan?.brief;
+ const state=$('eventTime'),head=$('eventHeadline'),impact=$('eventImpact'),rows=$('eventRows');
+ const sig=[day,upcoming,b?.checked,live].join('/');
+ if(state._seq===sig)return;
+ if(!b?.checked){
+  state.textContent='해당 구간 기록 없음';
+  head.textContent=impact.textContent=rows.textContent='';state._seq=sig;return;
+ }
+ const qty=n=>Number(n).toLocaleString('ko-KR'),safe=escQ;
+ const title=e=>e?.id?e.name+' · '+e.doc:[...(e?.tags||[]),...(e?.sectors||[])].join(' · ');
+ const label=e=>e?safe((e.id?'':e.src+' · ')+title(e)):'기간 내 분류 자료 없음';
+ const link=e=>{
+  if(/^[0-9]{14}$/.test(e.id))return 'https://dart.fss.or.kr/dsaf001/main.do?rcpNo='+e.id;
+  try{const u=new URL(e.link);if(u.protocol==='https:'&&!u.username&&!u.password&&/(^|\.)(federalreserve\.gov|nvidia\.com|micron\.com|amd\.com|cnbc\.com)$/.test(u.hostname))return u.href}catch{}
+  return '';
+ };
+ const feeds=Object.entries(b.feeds||{}),failed=feeds.filter(([,z])=>!z.ok).length;
+ state.textContent=(upcoming?'다음 감시용':live?'장중 수집':'저장 기록')+' · '+b.since+'부터 · '+eventTimeText(b.checked)+' KST'+(failed?' · '+failed+'개 조회 보류':'');
+ head.innerHTML=[['공시',b.total,b.docs],['국내 이슈',b.kr,b.local],['미국 이슈',b.us,b.foreign]].map(([key,n,arr])=>'<div><b>'+key+' '+qty(n)+'건</b><div>'+label(arr?.[0])+'</div></div>').join('');
+ const hits=Object.entries(b.hits||{}),applied=(plan.picks||[]).filter(r=>r.context?.points>0);
+ impact.textContent='관련 종목 '+qty(b.matched)+'개 · D형 가점 '+applied.length+'개'+(applied.length?'　'+applied.slice(0,3).map(r=>r.name+' +'+r.context.points).join(' / '):'');
+ const show=e=>{
+  const url=link(e),flag=e.risk?'위험 공시':e.caution?'주의 문구':'';
+  return '<div class="evtLine">'+(flag?'<span class="evtWarn">'+flag+' · </span>':'')+(url?'<a target="_blank" rel="noopener noreferrer" href="'+safe(url)+'">'+label(e)+'</a>':label(e))+
+    '<small>'+safe(e.src)+' · 발표 '+eventTimeText(e.ts,e.dateOnly)+' · 최초 확인 '+eventTimeText(e.seen)+'</small></div>';
+ };
+ const reasons=hits.map(([c,h])=>{
+  const r=plan.picks?.find(x=>x.code===c);
+  return '<div class="evtLine"><b>'+safe(h.name)+'</b> · '+(h.hold?'위험 공시로 진입 보류':r?'D형 감시':'관련 자료')+eventReason({context:h,order:r?.order})+'</div>';
+ }).join('');
+ const sources=feeds.map(([k,z])=>'<span class="'+(z.ok?'':'evtWarn')+'">'+safe(k)+' · '+(z.ok?'조회 성공 '+tm(z.check):'조회 보류'+(z.success?' · 직전 '+eventTimeText(z.success):''))+'</span>').join('');
+ rows.innerHTML=(reasons||'<small>연결된 종목 없음</small>')+'<div class="evtGrid">'+[b.docs,b.local,b.foreign].map(arr=>'<div>'+arr.map(show).join('')+'</div>').join('')+'</div><div class="evtSource">'+sources+'</div>';
+ state._seq=sig;
+}
 let deskCash=100000,deskKey='E';
 const deskLabels={D:'급등 초입',E:'시초 돌파',F:'눌림 반등',G:'호가 우위'};
 const deskRules={
@@ -1360,7 +1433,7 @@ function paintDesk(parts,day,live){
   const z=d.states[x.code];
   return '<div class="rowD"><div>'+fmt(x.name)+'<small>'+tm(z.t)+' · 매도 호가</small></div><div>'+wonQ(z.ask)+'<small>가용 '+Math.floor(a.cash*1000/(1003*z.ask))+'주</small></div><div>'+fmt(z.why?.[deskKey]||'대기')+'</div></div>';
  }).join('');
- const rows=trades.slice(-12).reverse().map(x=>'<div class="rowD"><div><b>'+fmt(x.name)+'</b><small>'+tm(x.signal)+' 포착'+(x.share!=null?' · 매수 '+Number(x.share)+'%':'')+'</small></div><div>'+(x.qty?Number(x.qty)+'주 × '+wonQ(x.buy)+'<small>'+tm(x.entry)+' 매수</small>':'미체결')+'</div><div>'+(x.exit?'<b class="'+sign(x.pnl)+'">'+profitQ(x.pnl)+' · '+pc(x.pnl/x.cost)+'</b><small>'+tm(x.exit)+' '+wonQ(x.sell)+'</small>':'')+fmt(x.reason||x.why||mode)+'</div></div>').join('');
+ const rows=trades.slice(-12).reverse().map(x=>'<div class="rowD"><div><b>'+fmt(x.name)+'</b>'+eventReason(x)+'<small>'+tm(x.signal)+' 포착'+(x.share!=null?' · 매수 '+Number(x.share)+'%':'')+'</small></div><div>'+(x.qty?Number(x.qty)+'주 × '+wonQ(x.buy)+'<small>'+tm(x.entry)+' 매수</small>':'미체결')+'</div><div>'+(x.exit?'<b class="'+sign(x.pnl)+'">'+profitQ(x.pnl)+' · '+pc(x.pnl/x.cost)+'</b><small>'+tm(x.exit)+' '+wonQ(x.sell)+'</small>':'')+fmt(x.reason||x.why||mode)+'</div></div>').join('');
  detail.innerHTML='<div class="boardD"><div class="panelD primaryD"><div class="deskBar"><b>'+deskKey+' · '+title+'</b><span class="statusD">'+mode+'</span></div>'+
  '<small>당일 실현 + 평가</small><div class="valueD '+sign(pnl)+'">'+(pnl===null?'평가 보류':profitQ(pnl)+' · '+pc(pnl/deskCash))+'</div>'+
  '<div class="metaD"><div><small>가용 현금</small><b>'+wonQ(a.cash)+'</b></div><div><small>실현 손익</small><b>'+profitQ(real)+'</b></div><div><small>보유 평가손익</small><b>'+(mark?profitQ(mark[2]):'—')+'</b></div></div>'+
@@ -1440,7 +1513,7 @@ function paintFast(parts,day,live,missing,capital=100000){
    const s=scan[r.code]||[],price=s[5]||r.price,share=s[4];
    const tags=plan?.topics?.tags?.[r.code];
    const why=r.veto||s[0]||'체결 대기';
-   return row('<b>'+E(r.name)+'</b><small>'+E(r.sector)+' · '+E(r.code)+'</small><small>외인 '+fmt(r.foreign)+'</small>'+(tags?.length?'<small>이슈 · '+E(tags.join(' / '))+'</small>':''),
+   return row('<b>'+E(r.name)+'</b>'+(r.context?.reasons?.length?eventReason(r):'')+'<small>'+E(r.sector)+' · '+E(r.code)+'</small><small>외인 '+fmt(r.foreign)+'</small>'+(tags?.length?'<small>이슈 · '+E(tags.join(' / '))+'</small>':''),
      '<b>'+wonQ(price)+'</b><small>'+(s[5]?tm(s[1]):'선별가')+' · '+Math.floor((fast?fast.cash??0:capital)*1000/(price*1003))+'주</small><small>'+(fast?val(s[3]):'거래 '+val(r.value))+'</small>',
      '<b class="'+sign(fast?s[2]:r.change)+'">'+(fast?s[2]==null?'—':pc(s[2]/100):pc(r.change/100))+'</b>'+
      (share==null?'':'<small>매수 '+share+'%</small><i class="upD" style="width:'+share+'%"></i>')+
@@ -1473,6 +1546,7 @@ function showBudget(){
  $('budgetState').style.color=live&&!missing?'#5ae6b7':'#ffc97e';
  const status=missing?'기록 일부 미수신 · 정산 보류':enabled?(all?'누적':'당일')+' · '+m+'분 보유 · '+source:'첫 체결 기록 대기';
  $('budgetState').textContent='전략별 '+wonQ(amount)+' · '+status;
+ try{paintEvents(parts,day,live)}catch{$('eventTime').textContent='이슈 자료 확인 필요';$('eventHeadline').textContent=$('eventImpact').textContent=$('eventRows').textContent=''}
  try{paintDesk(parts,day,live)}catch{
   $('deskTime').textContent='전략별 자료 확인 필요';
   $('deskDetail').textContent='정산 보류';

@@ -7,6 +7,7 @@ import re
 from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 
+import abc_events as events
 from theme_engine import classify_stock, is_etf_like, THEME_RULES
 
 LIMIT = 14
@@ -39,7 +40,32 @@ def filings(raw, day):
     return found
 
 
-def shortlist(market, flows, signals, news, fixed):
+def weighted(row,idx):
+    ctx=events.score(idx,row['name'],row['code'],row['sector'])
+    base=row.get('baseScore',row['score'])
+    veto=row.get('baseVeto',row.get('veto',''))
+    return dict(row,baseScore=base,baseVeto=veto,score=round(base+ctx['points'],1),
+                veto='공시 확인 필요' if ctx['hold'] else veto,context=ctx)
+
+
+def select(candidates,fixed):
+    order=lambda r:(bool(r['veto']),-r['score'],-r['value'],r['code'])
+    before=sorted(candidates,key=lambda r:(bool(r.get('baseVeto',r['veto'])),-r.get('baseScore',r['score']),-r['value'],r['code']))
+    candidates.sort(key=order)
+    old={x['code']:i for i,x in enumerate(before,1)}
+    for i,r in enumerate(candidates,1):
+        r['order']=[old[r['code']],i]
+    chosen,counts = [],Counter()
+    for cap in (1,2,4):
+        for r in candidates:
+            if len(chosen)>=LIMIT:break
+            if r['code'] in fixed or r['veto'] or r in chosen or counts[r['sector']]>=cap:continue
+            chosen.append(r)
+            counts[r['sector']]+=1
+    return chosen+[r for r in candidates if r['code'] in fixed and not r['veto']],candidates
+
+
+def shortlist(market, flows, signals, news, fixed,idx=None):
     candidates = []
     issues = {}
     for item in news:
@@ -67,15 +93,8 @@ def shortlist(market, flows, signals, news, fixed):
                       max(-6,min(6,2*(us or 0)))+max(-8,min(8,change*2)),1)
         candidates.append(dict(code=code,name=name[:40],sector=sector,price=price,value=value,
             change=round(change,2),foreign=f,institution=inst,us=us,score=score,issue=issue,veto=veto))
-    candidates.sort(key=lambda r:(bool(r['veto']),-r['score'],-r['value'],r['code']))
-    chosen,counts = [],Counter()
-    for cap in (1,2,4):
-        for r in candidates:
-            if len(chosen)>=LIMIT:break
-            if r['code'] in fixed or r['veto'] or r in chosen or counts[r['sector']]>=cap:continue
-            chosen.append(r)
-            counts[r['sector']]+=1
-    return chosen+[r for r in candidates if r['code'] in fixed and not r['veto']],candidates
+    if idx is not None:candidates=[weighted(r,idx) for r in candidates]
+    return select(candidates,fixed)
 
 
 def market_topics(rows,day,market):
@@ -97,9 +116,9 @@ def market_topics(rows,day,market):
     return dict(n=len(seen),top=counts.most_common(6),tags=tags)
 
 
-def build(payload,folder,now):
+def build(payload,folder,now,with_events=False):
     from kis_supply import load_market_csv_rows,aggregate_supply_rows,output_rows
-    from cloud_abc import NAMES
+    from cloud_abc import NAMES,DAYS
     path=folder/'kis_market.csv'
     if payload.get('marketCsv')!='kis_market.csv' or abs(now.timestamp()-path.stat().st_mtime)>1800:
         return {}
@@ -137,12 +156,12 @@ def build(payload,folder,now):
                         market[row['code']]=dict(row,close=row['price'],trading_value=row['price']*row['volume'])
     signals={k:round(float(x['change_pct']),3) for k,x in payload.get('signals',{}).items()
              if not x.get('error') and isinstance(x.get('change_pct'),(float,int)) and math.isfinite(x['change_pct'])}
-    try:
-        with urlopen('https://dart.fss.or.kr/api/todayRSS.xml',timeout=7) as f:
-            news=filings(f.read(2000000),now.date().isoformat())
-    except Exception as exc:
-        print("RSS status",type(exc).__name__,getattr(exc,"code",""))
-        news=None
+    news=None
+    if not with_events:
+        try:
+            with urlopen(events.FEEDS['DART'],timeout=7) as f:
+                news=filings(f.read(2000000),now.date().isoformat())
+        except Exception:pass
     topics={}
     file=folder/'kis_raw'/'market_topics.json'
     try:
@@ -150,17 +169,47 @@ def build(payload,folder,now):
             topics=market_topics(output_rows(json.loads(file.read_text())),now.strftime('%Y%m%d'),market)
     except Exception:
         topics={}
-    picks,pool=shortlist(market,flows,signals,news or [],NAMES)
+    archive,brief,idx={}, {}, None
+    try:
+        if with_events:
+            fresh=events.public(now,DAYS,opener=urlopen)
+            if fresh.get('DART') is not None:
+                news=[dict(name=x['name'],id=x['id'],title=x['doc']) for x in fresh['DART']
+                      if x['id'].startswith(now.strftime('%Y%m%d'))]
+            for src,stem in [('KIS','market_topics'),('전일시황','previous_topics')]:
+                fresh[src]=None
+                f=folder/'kis_raw'/(stem+'.json')
+                if not f.exists() or abs(now.timestamp()-f.stat().st_mtime)>1800:continue
+                data=json.loads(f.read_text())
+                if data.get('rt_cd','0')!='0':continue
+                rows=output_rows(data)
+                if src=='전일시황':
+                    date=events.prior(now,DAYS).replace('-','')
+                    rows=[x for x in rows if x.get('data_dt')==date]
+                    if not rows:continue
+                fresh[src]=events.korean(rows,src)
+            archive=events.merge(datetime.now(KST),DAYS,fresh)
+            idx=events.index(archive)
+            universe={c:(r['name'],SECTOR.get(r['name'],classify_stock(r['name'])[0])) for c,r in market.items()}
+            brief=events.brief(archive,idx,universe)
+            print('Event window',brief['since'],brief['total'],brief['kr'],brief['us'],brief['matched'],
+                  [(k,x['ok'],brief['counts'].get(k,0)) for k,x in brief['feeds'].items()])
+    except Exception as exc:
+        print('Optional events unavailable',type(exc).__name__)
+        archive,brief,idx={}, {}, None
+    picks,pool=shortlist(market,flows,signals,news or [],NAMES,idx)
+    # Already screened quotes. Before opening, re-rank this reserve without new subscriptions.
+    reserve=[x for x in pool if x not in picks and not x['veto']][:32]
     def leaders(direction):
         a=[(v['foreign'],market[c]['name']) for c,v in flows.items()
            if c in market and direction*v.get('foreign',0)>0]
         return sorted(a,reverse=direction>0)[:5]
-    return dict(stamp=int(now.timestamp()),topics=topics,total=len(market),movers=len(mover_codes),eligible=len(pool),picks=picks,
+    return dict(stamp=int(now.timestamp()),topics=topics,archive=archive,brief=brief,reserve=reserve,total=len(market),movers=len(mover_codes),eligible=len(pool),picks=picks,
                 excluded=[x for x in pool if x['veto']][:8],signals=signals,news=None if news is None else news[:8],
                 buy=leaders(1),sell=leaders(-1),sellReceived=sell)
 
 
-def read_plan(now):
+def read_plan(now,early=None):
     with urlopen('https://thdndpk-svg.github.io/k-stock-force-tracker/data.json',timeout=4) as f:
         plan=json.loads(f.read(16000000)).get('radar') or {}
     if not 0<=now-plan.get('stamp',0)<=4*86400:return {}
@@ -172,6 +221,21 @@ def read_plan(now):
         if not all(isinstance(r.get(k),str) for k in ('veto','name','sector')):return {}
         if not math.isfinite(r['score']) or not 0<r['price']<=99700:return {}
         seen.add(r['code'])
+    try:
+        from cloud_abc import DAYS,NAMES
+        fresh=early or {}
+        archive=events.merge(datetime.fromtimestamp(now,KST),DAYS,fresh,plan.get('archive'))
+        idx=events.index(archive)
+        reserve=[r for r in plan.get('reserve',[]) if isinstance(r,dict)
+                 and re.fullmatch('[0-9]{6}',str(r.get('code',''))) and isinstance(r.get('code'),str)
+                 and 0<r.get('price',0)<=99700 and isinstance(r.get('name'),str)]
+        rows={r['code']:weighted(r,idx) for r in picks+reserve}
+        updated,pool=select(list(rows.values()),NAMES)
+        brief=events.brief(archive,idx,{c:(r['name'],r['sector']) for c,r in rows.items()})
+        plan=dict(plan,archive=archive,picks=updated,brief=brief,
+                  excluded=[x for x in pool if x['veto']][:8]+plan.get('excluded',[])[:8])
+    except Exception as exc:print('Preopen context unavailable',type(exc).__name__)
+    plan.pop('reserve',None)
     return plan
 
 
@@ -184,7 +248,8 @@ class Radar:
     """D is a separate paper stream. Quotes never cross session or reconnect boundaries."""
     def __init__(self,plan,capital=CAPITAL):
         self.capital=capital
-        self.plan=plan
+        self.archive=plan.get('archive',{})
+        self.plan={k:v for k,v in plan.items() if k not in ('archive','reserve')}
         self.pool={x['code']:x for x in plan['picks']}
         self.end=0
         self.hist={c:deque(maxlen=100) for c in self.pool}
@@ -220,8 +285,17 @@ class Radar:
         # A subscription set cannot change underneath a position.
         for c,r in self.pool.items():
             if c in fresh:self.pool[c]=fresh[c]
-            else:self.pool[c]=dict(r,veto='재선정 제외')
-        self.plan=dict(plan,picks=list(self.pool.values()))
+            else:self.pool[c]=dict(r,veto='재선정 제외',baseVeto='재선정 제외')
+        self.plan=dict({k:v for k,v in plan.items() if k not in ('archive','reserve')},picks=list(self.pool.values()))
+
+    def apply_events(self,idx,brief):
+        self.pool={c:weighted(row,idx) for c,row in self.pool.items()}
+        ranked=[r for r in self.pool.values() if 'value' in r]
+        if ranked:select(ranked,set())
+        self.plan=dict(self.plan,picks=list(self.pool.values()),brief=brief)
+        self.rev+=1
+        if self.active and not self.active.get('qty') and self.pool[self.active['code']]['context']['hold']:
+            self.finish('위험 공시 확인')
 
     def status(self,c,now):
         h=self.hist[c]
@@ -274,7 +348,9 @@ class Radar:
         c=max(ok,key=lambda c:(self.priority(c),c))
         self.active=dict(signal=now,code=c,name=self.pool[c]['name'],move=self.state[c][2],
                          value=self.state[c][3],buyShare=self.state[c][4],score=self.pool[c]['score'],
-                         stamp=self.plan['stamp'],before=self.cash,trigger=self.state[c][5])
+                         stamp=self.plan['stamp'],before=self.cash,trigger=self.state[c][5],
+                         evidence=self.pool[c].get('context'),order=self.pool[c].get('order'),
+                         checked=self.plan.get('brief',{}).get('checked'))
         self.trades.append(self.active)
         self.rev+=1
         self.cool[c]=now+300

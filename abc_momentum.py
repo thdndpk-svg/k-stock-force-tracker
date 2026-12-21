@@ -5,7 +5,10 @@ import math
 import time
 from collections import deque
 from urllib.request import urlopen
-from abc_radar import Radar, shortlist, RISK
+from abc_radar import Radar, shortlist, RISK, SECTOR
+from theme_engine import classify_stock
+import abc_events as events
+from datetime import datetime
 
 PRICE = 'H0STCNT0'
 BOOK = 'H0STASP0'
@@ -278,6 +281,11 @@ class Desk:
         self.names=dict(names)
         self.core=set(names)
         self.radar=radar
+        self.archive=radar.archive if radar else {}
+        self.event_index=events.index(self.archive)
+        self.factors={}
+        self.brief=radar.plan.get('brief',{}) if radar else {}
+        self.timeline=[]
         self.large=Radar(radar.plan,5000000) if radar else None
         if self.large and part=='pm':self.large.base=self.large.cash=None
         self.books={k+str(cap):Account(k,cap,end,part=='pm') for cap in BUDGETS for k in LABEL}
@@ -298,6 +306,33 @@ class Desk:
         self.failed=set()
         self.since={PRICE:0,BOOK:0}
         self.paused=set()
+
+    def refresh_events(self,now,days,fresh,extra=None):
+        old=self.archive
+        if extra:
+            # Keep locally observed events even if a later Pages snapshot is incomplete.
+            old=dict(old,items=old.get('items',[])+extra.get('items',[]))
+        archive=events.merge(now,days,fresh,old)
+        idx=events.index(archive)
+        universe={c:(n,SECTOR.get(n,classify_stock(n)[0])) for c,n in self.names.items()}
+        brief=events.brief(archive,idx,universe)
+        self.archive,self.event_index,self.brief=archive,idx,brief
+        self.factors={}
+        for radar in (self.radar,self.large):
+            if radar:radar.apply_events(idx,brief)
+        for a in self.books.values():
+            p=a.position
+            if p and not p.get('qty') and self.factor(p['code'])['hold']:
+                a.cancel('위험 공시 확인')
+        summary={c:[x['points'],x['hold'],[r['key'] for r in x['reasons']]] for c,x in brief['hits'].items()}
+        if not self.timeline or self.timeline[-1][1]!=summary:
+            self.timeline.append([brief['checked'],summary])
+
+    def factor(self,c):
+        name=self.names.get(c,'')
+        if c not in self.factors:
+            self.factors[c]=events.score(self.event_index,name,c,SECTOR.get(name,classify_stock(name)[0]))
+        return self.factors[c]
 
     def carry(self,record):
         if not record.get('closed'):return False
@@ -342,18 +377,26 @@ class Desk:
         for c,h in self.tapes.items():
             s=h.assess(t,self.open_time)
             item=self.radar.pool.get(c,{}) if self.radar else {}
-            if c in self.paused or self.names[c] in risks or item.get('veto')=='공시 확인 필요':
+            factor=self.factor(c)
+            if c in self.paused or factor['hold'] or self.names[c] in risks or item.get('veto')=='공시 확인 필요':
                 s['why']=dict.fromkeys(LABEL,'교체 중' if c in self.paused else '위험 공시 제외')
-            s['rank']+=item.get('score',0)*.1
+            s['baseRank']=round(s['rank']+item.get('baseScore',item.get('score',0))*.1,2)
+            s['rank']=round(s['baseRank']+factor['points'],2)
             self.state[c]=s
         ranked=sorted([(c,self.names[c],s) for c,s in self.state.items()],
                       key=lambda r:(-r[2]['rank'],r[0]))
+        base=sorted(ranked,key=lambda r:(-r[2]['baseRank'],r[0]))
+        before={c:i for i,(c,_,_) in enumerate(base,1)}
+        for i,(c,_,s) in enumerate(ranked,1):s['order']=[before[c],i]
         for a in self.books.values():
             if a.key=='G':
                 a.step(t,[x for x in ranked if x[0]==self.channel[BOOK]],self.state)
                 if not self.channel[BOOK] and a.cash is not None and not a.position:
                     a.wait='호가 구독 보류' if BOOK in self.failed else '집중 감시 호가 대기'
             else:a.step(t,ranked,self.state)
+            if a.position and a.position['signal']==t:
+                code=a.position['code']
+                a.position.update(evidence=self.factor(code),order=self.state[code]['order'],eventAt=self.brief.get('checked'))
             if a.key=='E' and not a.position and a.cash is not None and t>=self.open_time+3600:
                 a.wait='개장 1시간 종료'
                 a.focus=None
@@ -370,6 +413,8 @@ class Desk:
         data=dict(accounts=acc,names=dict(self.names),states=self.state,extra=self.channel[PRICE],
                   changes=self.changed,depth=self.channel[BOOK],status=self.rank_status,refresh=self.refresh,
                   blocked=sorted(self.failed),errors=self.errors,sec=self.last)
+        if full:data['eventChanges']=self.timeline[-100:]
+        if not self.radar and self.brief:data['brief']=self.brief
         if full and self.part=='am':
             data['history']={c:h.opening[6][-13:] for c,h in self.tapes.items() if h.opening and h.opening[6]}
         return data
@@ -484,26 +529,68 @@ async def load_session(d,day,days):
             await asyncio.sleep(60)
 
 
-async def scan_market(d):
+def quote_client():
     # Separate, slow read-only ranking feed. No access to portfolio or order methods.
-    from kis_client import KisClient,KisAccessError,KisTransientError
+    from kis_client import KisClient
     from config import KisConfig
-    from kis_supply import market_rows_from_volume_rank
     import os
     class Quotes(KisClient):
         def _load_cached_token(self):return None
         def _save_token(self,*args):pass
     flag=os.environ.get('KIS_VIRTUAL','true').lower()
     if flag not in ('true','false','1','0','yes','no'):return
-    client=Quotes(KisConfig(os.environ['KIS_APP_KEY'],os.environ['KIS_APP_SECRET'],
+    return Quotes(KisConfig(os.environ['KIS_APP_KEY'],os.environ['KIS_APP_SECRET'],
                             virtual=flag in ('true','1','yes')))
-    await asyncio.sleep(max(1,d.start+30-time.time()))
+
+
+async def news_batch(client,full,archive):
+    from cloud_abc import DAYS
+    from kis_supply import output_rows
+    from kis_client import KisAccessError,KisTransientError
+    async def kis():
+        if client is None or getattr(client,'news_blocked',False):return None
+        try:
+            response=await asyncio.to_thread(client.market_topics)
+            if response.get('rt_cd')!='0':
+                client.news_blocked=True
+                return None
+            return events.korean(output_rows(response))
+        except KisAccessError:
+            client.access_denied=True
+        except KisTransientError as exc:
+            if exc.stage=='token':client.access_denied=True
+        except Exception:pass
+        return None
+    now=datetime.now(events.KST)
+    result,local=await asyncio.gather(asyncio.to_thread(events.public,now,DAYS,full=full,archive=archive),kis())
+    result['KIS']=local
+    return result
+
+
+async def scan_market(d,client=None):
+    from cloud_abc import DAYS
+    from kis_supply import market_rows_from_volume_rank
+    from kis_client import KisAccessError,KisTransientError
+    await asyncio.sleep(max(1,d.start+15-time.time()))
+    cycle=0
     while time.time()<d.end-75:
         try:
+            try:
+                fresh=await news_batch(client if not getattr(client,'access_denied',False) else None,cycle%3==0,not d.archive)
+                d.refresh_events(datetime.now(events.KST),DAYS,fresh)
+            except Exception:d.errors+=1
+            cycle+=1
+            if client is None or getattr(client,'access_denied',False) or getattr(client,'rank_blocked',False):
+                d.rank_status='순위 조회 보류'
+                await asyncio.sleep(90)
+                continue
+            await asyncio.sleep(1.2)
             raw=await asyncio.to_thread(client.affordable_movers)
             if raw.get('rt_cd')!='0':
                 d.rank_status='순위 조회 거절'
-                return
+                client.rank_blocked=True
+                await asyncio.sleep(90)
+                continue
             rows=market_rows_from_volume_rank(raw)
             market={r['code']:r for r in rows if 0<r['change_rate']<15}
             if not market:
@@ -512,17 +599,17 @@ async def scan_market(d):
                 for r in market_rows_from_volume_rank(more):
                     if 0<r['change_rate']<15:market[r['code']]=r
             plan=d.radar.plan if d.radar else {}
-            selected,_=shortlist(market,{},plan.get('signals',{}),plan.get('news') or [],d.core)
+            selected,_=shortlist(market,{},plan.get('signals',{}),plan.get('news') or [],d.core,d.event_index)
             d.ranking=[r for r in selected if r['code'] not in d.core]
             # Also consider newly admitted candidates from the regular mobile refresh.
             d.refresh=int(time.time())
             d.rank_status='상승률 '+str(len(rows))+'종목 · 신규 후보 '+str(len(d.ranking))+'종목'
         except KisAccessError:
             d.rank_status='순위 인증 보류'
-            return
+            client.access_denied=True
         except KisTransientError as exc:
             d.rank_status='순위 갱신 지연'
-            if exc.stage=='token':return
+            if exc.stage=='token':client.access_denied=True
         except Exception:
             d.rank_status='순위 갱신 지연'
         await asyncio.sleep(90)

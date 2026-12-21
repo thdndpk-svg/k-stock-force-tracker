@@ -579,11 +579,20 @@ async def monitor_mobile(e,day):
 async def session(day,part):
     start,end=window(day,part)
     if time.time()>=end: return
+    # Stop waiting before the original subscription deadline even if a source is down.
+    await asyncio.sleep(max(0,start-100-time.time()))
+    early={}
+    try:client=momentum.quote_client()
+    except Exception:client=None
+    if time.time()<start-35:
+        try:early=await asyncio.wait_for(momentum.news_batch(client,True,True),timeout=17)
+        except asyncio.TimeoutError:client=None
+        except Exception:pass
     await asyncio.sleep(max(0,start-15-time.time()))
     e=Engine(start,end)
     e.budget.part=part
     try:
-        plan=await asyncio.to_thread(abc_radar.read_plan,time.time())
+        plan=await asyncio.to_thread(abc_radar.read_plan,time.time(),early)
         selected={x['code']:(x['name'],x['sector']) for x in plan['picks'] if x['code'] not in NAMES}
         if len(selected)>abc_radar.LIMIT or not plan['picks']:raise ValueError("empty pool")
         e.budget.radar=abc_radar.Radar(plan)
@@ -595,8 +604,10 @@ async def session(day,part):
         e.budget.expand(await asyncio.to_thread(abc_budget.discover,NAMES,SECTORS))
 
     desk=e.budget.desk=momentum.Desk(start,end,part,{c:x[0] for c,x in e.budget.symbols.items()},e.budget.radar)
+    try:desk.refresh_events(datetime.now(KST),DAYS,early)
+    except Exception:desk.errors+=1
     load_desk=asyncio.create_task(momentum.load_session(desk,day,DAYS))
-    scan_desk=asyncio.create_task(momentum.scan_market(desk))
+    scan_desk=asyncio.create_task(momentum.scan_market(desk,client))
     async def update_radar():
         while e.budget.radar and time.time()<end:
             if e.budget.radar.cash is None:
@@ -614,6 +625,8 @@ async def session(day,part):
                 if plan and plan['picks'] and plan['stamp']>e.budget.radar.plan['stamp']:
                     desk.reserve=[x for x in plan['picks'] if x['code'] not in desk.core]
                     e.budget.radar.update(plan)
+                    if desk.large:desk.large.update(plan)
+                    desk.refresh_events(datetime.now(KST),DAYS,{},plan.get('archive'))
                     e.budget.revision+=1
             except Exception as exc:print("Watch update skipped",type(exc).__name__)
     radar_task=asyncio.create_task(update_radar())

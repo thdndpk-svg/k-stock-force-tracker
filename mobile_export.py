@@ -17,7 +17,7 @@ def build_mobile_payload() -> dict[str, object]:
     payload = analyze_payload()
     try:
         from abc_radar import build
-        radar=build(payload,APP_DIR/"data",datetime.now(ZoneInfo("Asia/Seoul")))
+        radar=build(payload,APP_DIR/"data",datetime.now(ZoneInfo("Asia/Seoul")),with_events=True)
         print("Radar pool / eligible / watch / sell / disclosures",radar.get("total"),radar.get("eligible"),
               len(radar.get("picks",[])),radar.get("sellReceived"),len(radar.get("news") or []))
     except Exception as exc:

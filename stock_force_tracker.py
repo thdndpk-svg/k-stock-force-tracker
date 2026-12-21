@@ -185,11 +185,15 @@ def run_fetch_kis_supply(args: argparse.Namespace) -> int:
 
     # Optional, read-only screens. Never replace the existing benchmark or retry denied requests.
     if os.getenv("KIS_REQUIRE_MOBILE_DATA")=="1":
+        from abc_events import prior,KST,datetime
+        from cloud_abc import DAYS
+        prev=prior(datetime.now(KST),DAYS).replace('-','')
         for filename,read in (
             ("foreign_institution_sell_0000", lambda: client.foreign_institution_total(investor="1",net_buy=False)),
             ("affordable_movers", client.affordable_movers),
             ("affordable_turnover", lambda: client.volume_rank(affordable=True)),
             ("market_topics", lambda: client.market_topics()),
+            ("previous_topics", lambda: client.market_topics(prev)),
         ):
             try:
                 time.sleep(args.delay)
