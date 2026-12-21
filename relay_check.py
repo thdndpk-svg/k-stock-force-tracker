@@ -30,7 +30,23 @@ async def check():
         e.lab.seed=c.lab15.seed_for({},day,"am",c.DAYS)
         e.budget.signal(now-57,"005930","AC")
         e.budget.trade("005930",now-56,9000)
+        # The channel is ephemeral. No alert sender or paper publisher is started.
+        symbol="005930"
+        plan=dict(stamp=now,total=1,movers=1,eligible=1,excluded=[],picks=[
+            dict(code=symbol,name="테스트",price=10025,sector="반도체",score=75,veto="",change=1,value=100000000)])
+        radar=e.budget.radar=c.abc_radar.Radar(plan)
+        desk=e.budget.desk=c.momentum.Desk(now-306,e.end,"am",{symbol:"테스트"},radar)
+        # Warm up the opening range locally before the first frame.
+        for j in range(306):
+            p=10000 if j<300 else 10020
+            v=2000*(j+1)
+            t=now-305+j
+            desk.trade(symbol,t,p,v,(120,v//5,v*4//5,10000,20000),
+                       (9990,9900,p+5,p-5,v*10000,v//4,2))
+            desk.sample(t,e.budget)
+        assert desk.books["E100000"].position['signal']==now
         seen_buy=False
+        seen_desk=False
         sent_at={}
         book = c.book_update({},day,"am",dict(e.result(),relay=relay.config),False,now)
         async def fixture(route):
@@ -50,6 +66,10 @@ async def check():
         for j in range(10):
             await asyncio.sleep(1)
             t=int(time.time())
+            p=10020 if j<3 else 10250
+            v=2000*(307+j)
+            desk.trade(symbol,t,p,v,(120,v//5,v*4//5,10000,20000),
+                       (9990,9900,p+5,p-5,v*10000,v//4,2))
             for i,k in enumerate(c.NAMES):
                 e.trade(k,t,10000+j*(i+1)*10,j+1,t)
             e.sample(t)
@@ -65,7 +85,19 @@ async def check():
             cards=await page.inner_text("#budgetCards")
             if "● 실시간" in await page.inner_text("#budgetState") and "매수 " in trades and "보유 중" in trades and "평가 +" in cards:
                 seen_buy=True
-            if (seen_buy and "매도 " in trades and "실현 +" in cards and "● 실시간" in await page.inner_text("#budgetState") and "실시간" in await page.inner_text("#modeq") and
+            if not seen_desk and "-361" in await page.inner_text("#viewE"):
+                assert "9주" in await page.inner_text("#viewE")
+                await page.locator("#cashLarge").click(timeout=2000)
+                assert "497주" in await page.inner_text("#viewE")
+                assert "500만원" in await page.inner_text("#fastStamp")
+                for key in "DFGE":
+                    button=page.locator("#view"+key)
+                    await button.click(timeout=2000)
+                    assert await button.get_attribute("aria-pressed")=="true"
+                await page.locator("#cashSmall").click(timeout=2000)
+                assert "10만원" in await page.inner_text("#fastStamp")
+                seen_desk=True
+            if (seen_buy and seen_desk and "101,709원" in await page.inner_text("#deskDetail") and "매도 " in trades and "실현 +" in cards and "● 실시간" in await page.inner_text("#budgetState") and "실시간" in await page.inner_text("#modeq") and
                 "삼성전자" in await page.inner_text("#livealert") and
                 "수집기 수신" in await page.inner_text("#timelast") and
                 "+" in await page.inner_text("#legendq") and
@@ -75,6 +107,11 @@ async def check():
                 "+" in await page.inner_text("#labA1")):
                 print("Paper exit visible within %.3fs of test broadcast" % (time.monotonic()-sent_at[e.budget.rows[0][5][0][0]]),flush=True)
                 print("PASS mobile chart, alert, paper entry, valuation, exit and 15 strategy cells through Supabase",flush=True)
+                assert seen_desk and "1,709원" in await page.inner_text("#viewE")
+                assert "101,709원" in await page.inner_text("#deskDetail")
+                assert "목표 도달" in await page.inner_text("#deskDetail")
+                assert await page.locator("#paperCompare").evaluate("(e)=>e.scrollWidth<=e.clientWidth+1")
+                print("PASS mobile momentum budgets, four strategies, held quantity and net settlement",flush=True)
                 await browser.close()
                 return
         raise RuntimeError("Mobile chart did not receive verified frames")

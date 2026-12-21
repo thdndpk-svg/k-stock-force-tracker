@@ -268,7 +268,7 @@ def account_data(a,now,full):
     return dict(base=a.base,cash=a.cash,held=filled,mark=mark,position=active,focus=getattr(a,'focus',None),
                 wait=getattr(a,'wait',''),trace=list(a.trace)[-90:],count=len(sales),
                 wins=sum(r['pnl']>0 for r in sales),real=sum(r['pnl'] for r in sales),
-                signals=len(a.trades),trades=a.trades if full else a.trades[-6:])
+                signals=len(a.trades),buys=sum(bool(r.get('qty')) for r in a.trades),trades=a.trades if full else a.trades[-6:])
 
 
 class Desk:
@@ -362,6 +362,7 @@ class Desk:
         acc={k:account_data(a,now,full) for k,a in self.books.items()}
         if self.large:
             large=acc['D5000000']=account_data(self.large,now,full)
+            large['scan']=self.large.state
             if not self.large.active and self.large.state:
                 c=max(self.large.state,key=lambda code:(self.large.state[code][0]=='조건 충족',
                     self.large.priority(code) if len(self.large.state[code])>=6 and self.large.state[code][4] is not None else -1))
