@@ -149,7 +149,9 @@ class Engine:
         self.crossed.clear()
         for h in self.series.values(): h.clear()
         self.active.clear()
-        self.open.clear()
+        # Keep confirmed entries and their settled horizons across feed resets.
+        # trade() still enforces the original 15-second settlement window.
+        self.open[:] = [p for p in self.open if "entry" in p]
 
     def record_paper(self,code,when,price,flow):
         try:self.lab.tick(code,when,price,flow)

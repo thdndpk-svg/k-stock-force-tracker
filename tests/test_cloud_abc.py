@@ -5,6 +5,26 @@ import cloud_abc as c
 
 
 class CloudTest(unittest.TestCase):
+    def test_reconnect_keeps_only_entered_and_respects_exit_windows(self):
+        e = c.Engine(0, 2000)
+        e.open.append(dict(kind="B", code="005930", signal=100, done=set()))
+        def trade(t):
+            e.trade("005930", t, 10000+t, t, t+0.1)
+        trade(101)
+        trade(161)
+        e.open.append(dict(kind="A", code="005930", signal=162, done=set()))
+        e.reset()
+        self.assertFalse(e.latest)
+        self.assertEqual(len(e.open), 1)
+        self.assertEqual(e.open[0]["done"], {1})
+        trade(297)  # 3-minute deadline missed by one second
+        trade(401)
+        trade(402)
+        e.reset()
+        trade(716)
+        self.assertEqual([len(e.results["B"+str(m)]) for m in (1,3,5,10)], [1,0,1,1])
+        self.assertEqual(e.results["B10"][0][:3], (101, "005930", 716))
+
     def test_dates(self):
         self.assertEqual(len(set(c.DAYS)),20)
         self.assertEqual(c.window("2027-01-04","am")[1]-c.window("2027-01-04","am")[0],4500)
