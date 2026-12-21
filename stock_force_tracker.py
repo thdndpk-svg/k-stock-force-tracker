@@ -183,6 +183,21 @@ def run_fetch_kis_supply(args: argparse.Namespace) -> int:
     institution_path = save_supply_csv(output_dir / "kis_기관_순매수.csv", institution_rows)
     market_path = save_market_csv(DATA_DIR / "kis_market.csv", merge_market_rows(market_rows_from_supply_rows(foreign_rows + institution_rows) + volume_rows))
 
+    # Optional, read-only screens. Never replace the existing benchmark or retry denied requests.
+    if os.getenv("KIS_REQUIRE_MOBILE_DATA")=="1":
+        for filename,read in (
+            ("foreign_institution_sell_0000", lambda: client.foreign_institution_total(investor="1",net_buy=False)),
+            ("affordable_movers", client.affordable_movers),
+            ("affordable_turnover", lambda: client.volume_rank(affordable=True)),
+        ):
+            try:
+                time.sleep(args.delay)
+                save_json(raw_dir / (filename+".json"),read())
+            except KisAccessError:
+                print("Supplemental screens unavailable; no retries")
+                break
+            except Exception as exc:
+                print("Optional screen unavailable",filename,type(exc).__name__)
     print(f"saved KIS foreign net-buy: {foreign_path} ({len(foreign_rows)} rows)")
     print(f"saved KIS institution net-buy: {institution_path} ({len(institution_rows)} rows)")
     print(f"saved KIS market snapshot: {market_path} ({len(foreign_rows + institution_rows + volume_rows)} source rows)")

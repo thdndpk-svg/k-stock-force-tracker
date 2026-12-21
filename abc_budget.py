@@ -30,6 +30,8 @@ class Tape:
         self.lab=None
         self.symbols={code:(names[code],s) for s,a,b in pairs for code in (a,b)}
         self.leaders={s:a for s,a,b in pairs}
+        self.radar=None
+        self.scan_rev=-1
         self.extra={}
         self.hist={}
         self.cool={}
@@ -75,6 +77,7 @@ class Tape:
     def sample(self,now,latest,classify):
         self.open=[r for r in self.open if (now<=r[0]+5 if r[3] is None else None in r[5])]
         for code,(name,sector) in self.extra.items():
+            if sector not in self.leaders:continue
             h=self.hist[code]
             if self.last is None or now!=self.last+1:h.clear()
             left=latest.get(self.leaders[sector])
@@ -88,6 +91,11 @@ class Tape:
                 self.signal(now,code,kinds)
                 for k in kinds:self.cool[code,k]=now
         self.last=now
+        if self.radar:
+            self.radar.sample(now,self)
+            if self.scan_rev!=self.radar.rev:
+                self.scan_rev=self.radar.rev
+                self.revision+=1
 
     def frame(self,now,latest):
         # Stateless recovery on changes and every fifth second. No personal inputs.
@@ -98,17 +106,22 @@ class Tape:
             if ts and item and ts<=item[0] and 0<=now-item[0]<=3:
                 marks[f'{code}-{signal}']=[item[0],item[1]*1000-unit]
         data=dict(part=self.part,rev=self.revision,marks=marks)
+        if self.radar:data.update(self.radar.view(now))
         if self.revision!=self.sent_revision or self.last_full is None or now-self.last_full>=5:
             if self.revision!=self.sent_revision:
-                raw=json.dumps(self.result(),ensure_ascii=False,separators=(',',':')).encode()
+                raw=json.dumps(self.result(live=True),ensure_ascii=False,separators=(',',':')).encode()
                 self.packed=base64.b64encode(zlib.compress(raw,3)).decode()
                 self.sent_revision=self.revision
             data['full']=self.packed
             self.last_full=now
         return data
 
-    def result(self):
-        return dict(end=self.end,symbols=dict(self.symbols),rows=copy.deepcopy(self.rows))
+    def result(self,live=False):
+        data=dict(end=self.end,symbols=dict(self.symbols),rows=copy.deepcopy(self.rows))
+        if self.radar:
+            data['fast']=self.radar.summary()
+            if not live:data.update(self.radar.view(self.last or 0))
+        return data
 
 def publish(day,part,data,closed,request,repo,branch):
     path=f'/repos/{repo}/contents/abc-budget-{day}-{part}.json'

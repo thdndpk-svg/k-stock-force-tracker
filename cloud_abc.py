@@ -7,6 +7,7 @@ import asyncio
 import abc_overseas as overseas
 import us_watch
 import abc_budget
+import abc_radar
 import abc_exit_lab as lab15
 from abc_perps import Perps
 import json
@@ -142,6 +143,7 @@ class Engine:
         self.latest.clear()
         self.lab.history.clear()
         self.budget.last_extra.clear()
+        if self.budget.radar:self.budget.radar.reset()
         for h in self.budget.hist.values():h.clear()
         self.us.clear()
         self.equities.reset()
@@ -153,10 +155,11 @@ class Engine:
         # trade() still enforces the original 15-second settlement window.
         self.open[:] = [p for p in self.open if "entry" in p]
 
-    def record_paper(self,code,when,price,flow):
+    def record_paper(self,code,when,price,vol,flow):
         try:self.lab.tick(code,when,price,flow)
         except Exception:self.lab.errors+=1
         self.budget.trade(code,when,price)
+        if self.budget.radar:self.budget.radar.tick(code,when,price,vol,flow)
 
     def trade(self,code,when,price,vol,receipt,flat=False,flow=None):
         if not self.begin<=when<self.end or not 0<=receipt-when<=3: return
@@ -164,11 +167,11 @@ class Engine:
             prev=self.budget.last_extra.get(code)
             if prev and (vol<=prev[2] or when<prev[0]):return
             self.budget.last_extra[code]=(when,price,vol)
-            self.record_paper(code,when,price,flow)
+            self.record_paper(code,when,price,vol,flow)
             return
         old=self.latest.get(code)
         if old and (vol<=old[2] or when<old[0]): return
-        self.record_paper(code,when,price,flow)
+        self.record_paper(code,when,price,vol,flow)
         self.us.flat[code]=flat
         self.receipts[code]=int(receipt*1000)
         base=self.baseline.get(code)
@@ -469,7 +472,9 @@ async def feed(e,day,probe=False,futures_only=False):
                               "virtual" if port==31000 else "real",category if not ok else "",
                               error if error.isalnum() and len(error)<=12 else "",flush=True)
                 elif data["header"]["tr_id"]==TR and data["header"].get("tr_key") in e.budget.extra:
-                    if data.get("body",{}).get("rt_cd")!="0":print("Extra candidate unavailable",flush=True)
+                    if data.get("body",{}).get("rt_cd")!="0":
+                        if e.budget.radar:e.budget.radar.rejected.add(data["header"]["tr_key"])
+                        print("Extra candidate unavailable",flush=True)
                 elif data.get("body",{}).get("rt_cd")!="0":
                     raise ValueError("subscription")
                 elif probe and data["header"]["tr_id"]==TR:
@@ -554,7 +559,37 @@ async def session(day,part):
     await asyncio.sleep(max(0,start-15-time.time()))
     e=Engine(start,end)
     e.budget.part=part
-    e.budget.expand(await asyncio.to_thread(abc_budget.discover,NAMES,SECTORS))
+    try:
+        plan=await asyncio.to_thread(abc_radar.read_plan,time.time())
+        selected={x['code']:(x['name'],x['sector']) for x in plan['picks'] if x['code'] not in NAMES}
+        if len(selected)>abc_radar.LIMIT or not plan['picks']:raise ValueError("empty pool")
+        e.budget.radar=abc_radar.Radar(plan)
+        e.budget.expand(selected)
+        if part=='pm':e.budget.radar.cash=e.budget.radar.base=None
+        print("Budget watch",len(plan['picks']),"additional",len(selected),flush=True)
+    except Exception as exc:
+        print("Screen unavailable; legacy watch",type(exc).__name__,flush=True)
+        e.budget.expand(await asyncio.to_thread(abc_budget.discover,NAMES,SECTORS))
+
+    async def update_radar():
+        while e.budget.radar and time.time()<end:
+            if e.budget.radar.cash is None:
+                try:
+                    record=await asyncio.to_thread(abc_radar.morning,day)
+                    if e.budget.radar.carry(record):
+                        e.budget.revision+=1
+                        continue
+                except Exception:pass
+                await asyncio.sleep(45)
+                continue
+            await asyncio.sleep(300)
+            try:
+                plan=await asyncio.to_thread(abc_radar.read_plan,time.time())
+                if plan and plan['picks'] and plan['stamp']>e.budget.radar.plan['stamp']:
+                    e.budget.radar.update(plan)
+                    e.budget.revision+=1
+            except Exception as exc:print("Watch update skipped",type(exc).__name__)
+    radar_task=asyncio.create_task(update_radar())
     public=asyncio.create_task(e.perps.run(end))
     context=asyncio.create_task(overseas.refresh(e.us,day,end))
     market=asyncio.create_task(futures_reader(e,day)) if separate() else None
@@ -627,7 +662,7 @@ async def session(day,part):
             writer=asyncio.create_task(save(snapshot()))
             next_save=now+45
         await asyncio.sleep(max(.01,now+1.01-time.time()))
-    tasks=[reader,context,public]+([sender] if sender else [])
+    tasks=[reader,context,public,radar_task]+([sender] if sender else [])
     if market: tasks.append(market)
     if watcher: tasks.append(watcher)
     if notifier: tasks.append(notifier)

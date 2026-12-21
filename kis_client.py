@@ -151,7 +151,7 @@ class KisClient:
             },
         )
 
-    def volume_rank(self, market: str = "J") -> dict[str, Any]:
+    def volume_rank(self, market: str = "J", *, affordable: bool = False) -> dict[str, Any]:
         return self._get(
             "/uapi/domestic-stock/v1/quotations/volume-rank",
             "FHPST01710000",
@@ -159,16 +159,25 @@ class KisClient:
                 "FID_COND_MRKT_DIV_CODE": market,
                 "FID_COND_SCR_DIV_CODE": "20171",
                 "FID_INPUT_ISCD": "0000",
-                "FID_DIV_CLS_CODE": "0",
-                "FID_BLNG_CLS_CODE": "0",
+                "FID_DIV_CLS_CODE": "1" if affordable else "0",
+                "FID_BLNG_CLS_CODE": "3" if affordable else "0",
                 "FID_TRGT_CLS_CODE": "111111111",
                 "FID_TRGT_EXLS_CLS_CODE": "000000",
                 "FID_INPUT_PRICE_1": "",
-                "FID_INPUT_PRICE_2": "",
+                "FID_INPUT_PRICE_2": "99700" if affordable else "",
                 "FID_VOL_CNT": "",
                 "FID_INPUT_DATE_1": "",
             },
         )
+
+    def affordable_movers(self):
+        return self._get("/uapi/domestic-stock/v1/ranking/fluctuation","FHPST01700000",{
+            "FID_COND_MRKT_DIV_CODE":"J", "FID_COND_SCR_DIV_CODE":"20170",
+            "FID_INPUT_ISCD":"0000", "FID_RANK_SORT_CLS_CODE":"0", "FID_INPUT_CNT_1":"0",
+            "FID_PRC_CLS_CODE":"0", "FID_INPUT_PRICE_1":"", "FID_INPUT_PRICE_2":"99700",
+            "FID_VOL_CNT":"100000", "FID_TRGT_CLS_CODE":"0", "FID_TRGT_EXLS_CLS_CODE":"0",
+            "FID_DIV_CLS_CODE":"0", "FID_RSFL_RATE1":"1", "FID_RSFL_RATE2":"14.99",
+        })
 
     def inquire_investor(self, code: str, market_div_code: str = "J") -> dict[str, Any]:
         return self._get(
