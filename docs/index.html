@@ -356,7 +356,7 @@ header{top:54px}
 </div>
 <div class="box" id="wallq"><div class="flex"><h3>업종별 종목 비교</h3><small id="wallnote"></small></div><div class="matrix" id="tiles"></div></div>
 <div class="split lower">
-<div class="box"><div class="flex"><h3>최근 포착 신호</h3><small>선택일 · 최근 8건</small></div><div id="logq"></div></div>
+<div class="box"><div class="flex"><h3>최근 포착 신호</h3><small id="recentCountQ">선택일</small></div><div id="logq"></div></div>
 <div class="box"><div class="flex"><h3>업종별 적중률</h3><small id="sectorlabel"></small></div><div id="hitq"></div></div></div>
 <details class="box"><summary>수집 주기와 검증 기준 보기</summary><p class="dim">12월 21일 ~ 1월 20일 · 9개 업종 18개 고정 종목 · 실제 주문 없음. 체결을 1초 단위로 분석하고 차트는 5초 간격의 변동률을 표시합니다. 차트 기준점은 구간 내 첫 동시 관측값입니다. 당일 최신 15분만 보관하며 빈 구간은 연결하지 않습니다. 실시간 연결 시에는 1초 간격으로 변동률과 신규 신호를 수신합니다. 지연되면 저장된 차트로 복귀합니다. 약 45초마다 요약을 게시하고 화면은 20초마다 확인합니다. GitHub 지연이 생길 수 있습니다.</p>
 <p class="dim">A는 4초 선행 상관과 상승 조건, B는 상대가격 이탈과 평균회귀 속도, C는 두 조건의 결합입니다. 4초는 검증 가정입니다. 진단값은 최근 121초 표본을 사용합니다. Z는 두 번째 종목의 첫 번째 종목 대비 로그 가격비 이탈 정도입니다. 장중 11시 15분 수집 작업 전환 때 공백이 생길 수 있습니다.</p>
@@ -1285,6 +1285,7 @@ function performance(){
  let h=0,c=0;for(const date of days){const r=date.sectors?.[n]?.[k+minute];if(r){h+=r[0];c+=r[1]}}
  return c?rate(h,c)+'<br><small>'+h+' / '+c+'</small>':'—';
  })])].map(row=>'<div class="rec gridrow">'+row.map((s,i)=>'<span style="color:'+(colors[i-1]||'inherit')+'">'+s+'</span>').join('')+'</div>').join('');
+ $('recentCountQ').textContent='선택일 · 최근 '+(t?.recent?.length??0)+'건';
  $('logq').innerHTML=(t?.recent||[]).slice().reverse().map(([ts,s,k,a,b,x])=>'<div class="flex rec"><small>'+(x?'★ '+escQ(x)+'<br>':'')+tm(ts)+' · '+escQ(s)+'</small><b>'+escQ(a)+' → '+escQ(b)+'</b><span style="color:'+colors[0]+'">'+escQ(k)+'</span></div>').join('')||'<p class="dim">'+(!d?'첫 집계 후 실제 신호가 표시됩니다.':t.ready?'아직 포착된 신호가 없습니다.':'분석 표본을 모으는 중입니다.')+'</p>';
 }
 function bounds(rows){
