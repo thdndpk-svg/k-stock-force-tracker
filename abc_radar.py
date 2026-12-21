@@ -190,7 +190,8 @@ def build(payload,folder,now,with_events=False):
                 fresh[src]=[dict(e,seen=int(f.stat().st_mtime)) for e in events.korean(rows,src)]
             archive=events.merge(datetime.now(KST),DAYS,fresh)
             idx=events.index(archive)
-            universe={c:(r['name'],SECTOR.get(r['name'],classify_stock(r['name'])[0])) for c,r in market.items()}
+            universe={c:(r['name'],SECTOR.get(r['name'],classify_stock(r['name'])[0])) for c,r in market.items()
+                      if not EXCLUDE.search(r['name']) and not is_etf_like(r['name'])}
             brief=events.brief(archive,idx,universe)
             print('Event window',brief['since'],brief['total'],brief['kr'],brief['us'],brief['matched'],'prevDocs',brief['prevDocs'],
                   [(k,x['ok'],brief['counts'].get(k,0)) for k,x in brief['feeds'].items()])

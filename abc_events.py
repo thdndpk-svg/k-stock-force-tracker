@@ -24,7 +24,17 @@ FEEDS={
 SOURCES=tuple(FEEDS)+('전일공시','KIS','전일시황')
 US={'연준','엔비디아','마이크론','AMD','CNBC'}
 CHIPS={'엔비디아','마이크론','AMD'}
-RISK=re.compile('거래정지|상장폐지|불성실공시|횡령|배임|파산|유상증자|감자결정|관리종목|계약해지|계약취소|회생절차|의견거절|자본잠식')
+RISK=re.compile('거래정지|상장폐지|불성실공시|횡령|배임|파산|유상증자|감자결정|관리종목|계약해지|계약취소|회생절차|의견거절|자본잠식|중대재해|영업정지|생산중단|부도발생|감사의견비적정')
+# A receipt is evidence of a filing, not of a positive earnings surprise.
+DOC_RULES={
+    '계약·수주':'공급계약체결|판매계약체결|수주계약체결',
+    '영업실적':'영업.*실적|잠정실적|매출액.*손익구조',
+    '자사주 취득':'(?:자기주식|자사주)취득(?:결정|신탁계약체결결정)',
+    '자사주 소각':'주식소각결정',
+    '시설투자':'신규시설투자|시설투자결정',
+    '배당 결정':'배당결정',
+}
+REVIEW=re.compile('(?:자기주식|자사주)처분|신탁계약해지|발행실적보고서|실적발표예고|실적공시예고|실적발표안내')
 THEMES={
     '반도체':r'반도체|마이크론|엔비디아|semiconductor|micron|nvidia|memory chip|\b(chips?|HBM|TSMC|AMD|SK hynix|DRAM)\b',
     '2차전지':r'배터리|이차전지|2차전지|batter(y|ies)|lithium',
@@ -77,14 +87,20 @@ def clean(s):
 def event(src,title,ts,**fields):
     title=clean(title)[:260]
     if not title:return None
-    tags=[k for k,v in TOPICS.items() if re.search(v,title,re.I)]
+    document=src in ('DART','전일공시')
+    compact=re.sub(r'\s+','',title)
+    review=bool(REVIEW.search(compact))
+    if document:
+        tags=[k for k,v in DOC_RULES.items() if re.search(v,compact)]
+    else:
+        tags=[k for k,v in TOPICS.items() if re.search(v,title,re.I)]
     sectors=[k for k,v in THEMES.items() if re.search(v,title,re.I)]
     if src in CHIPS and '반도체' not in sectors:sectors.append('반도체')
     if src=='연준':tags=['금리·정책']
-    if src not in US and re.search('미국|뉴욕증시|나스닥|연준|엔비디아|마이크론|테슬라',title):tags.append('미국')
+    if not document and src not in US and re.search('미국|뉴욕증시|나스닥|연준|엔비디아|마이크론|테슬라',title):tags.append('미국')
     if src in ('KIS','전일시황','CNBC') and not tags and not sectors:return None
     risk=src in ('DART','전일공시') and bool(RISK.search(re.sub(r'\s+','',title)))
-    caution=bool(NEG.search(title))
+    caution=bool(NEG.search(title)) or review
     if not tags and src in CHIPS:tags=['기업 발표']
     key=fields.get('id') or hashlib.sha256((str(ts//86400)+title.lower()).encode()).hexdigest()[:20]
     # Store derived categories only for news. No article body, credentials or arbitrary links.
@@ -99,7 +115,7 @@ def filing(src,name,title,number,ts=0):
     except ValueError:return None
     precise=midnight<=ts<midnight+86400
     return event(src,title,ts if precise else midnight,name=clean(name)[:48],doc=clean(title)[:90],
-                 id=number,dateOnly=not precise)
+                 id=number,dateOnly=not precise,rule=2)
 
 
 def rss(src,raw):
@@ -221,6 +237,10 @@ def merge(now,days,fresh,old=None):
         if not all(isinstance(s,str) for s in e['tags']+e['sectors']):return
         if not isinstance(e.get('codes',[]),list) or not all(isinstance(c,str) for c in e.get('codes',[])):return
         if e.get('id') and (not isinstance(e.get('doc'),str) or not re.fullmatch('[0-9]{14}',str(e['id'])) or not isinstance(e.get('name'),str)):return
+        if e.get('id') and e.get('rule')!=2:
+            doc=filing(e['src'],e['name'],e['doc'],e['id'],0 if e.get('dateOnly') else e['ts'])
+            if not doc:return
+            e=dict(doc,seen=e.get('seen',end))
         k=e['key']
         first=e.get('seen',end)
         if type(first) is not int or not e['ts']<=first<=end:first=end
@@ -264,10 +284,10 @@ def score(idx,name,code,sector):
         evidence.append(dict(key=e['key'],ts=e['ts'],src=e['src'],seen=e['seen'],label=label,points=points))
     docs=names.get(name,[])
     risk=next((x for x in docs if x.get('risk')),None)
-    if risk:add(risk,'위험 공시',0)
+    if risk:add(risk,risk['doc'][:34],0)
     elif docs:
-        e=next((x for x in docs if x['tags'] or x['caution']),docs[0])
-        add(e,e['doc'][:34],0 if e['caution'] or not e['tags'] else 4)
+        e=next((x for x in docs if x['caution']),None) or next((x for x in docs if x['tags']),docs[0])
+        add(e,('검토 · ' if e['caution'] else '')+e['doc'][:34],0 if e['caution'] or not e['tags'] else 4)
     direct=codes.get(code,[])
     if direct:
         e=direct[0]

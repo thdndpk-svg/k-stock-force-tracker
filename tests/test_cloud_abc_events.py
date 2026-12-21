@@ -66,6 +66,21 @@ class TestWindow(unittest.TestCase):
             a=e.merge(NOW,c.DAYS,{'DART':[notice(label)]})
             self.assertEqual(e.score(e.index(a),'테스트',CODE,'기타')['points'],0)
 
+    def test_disclosure_meaning_and_cached_rule_upgrade(self):
+        def grade(doc):
+            archive=e.merge(NOW,c.DAYS,{},dict(items=[doc]))
+            return e.score(e.index(archive),'테스트',CODE,'기타')
+        for title in ['증권발행실적보고서','주요사항보고서(자기주식처분결정)','영업실적공시예고','투자설명서']:
+            doc=notice(title)
+            self.assertEqual(grade(doc)['points'],0)
+            doc.pop('rule')
+            doc.update(tags=['실적'],caution=False)
+            self.assertEqual(grade(doc)['points'],0)
+        for title in ['중대재해발생','생산중단','단일판매ㆍ공급계약해지']:
+            self.assertTrue(grade(notice(title))['hold'])
+        for title in ['단일판매ㆍ공급계약체결','영업(잠정)실적','자기주식취득결정']:
+            self.assertEqual(grade(notice(title))['points'],4)
+
     def test_reorders_not_signal(self):
         a=e.merge(NOW,c.DAYS,{'DART':[notice()]})
         menu={CODE:dict(name='테스트',close=10000,trading_value=100000000),
