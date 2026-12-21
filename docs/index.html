@@ -1112,7 +1112,7 @@ function controls(id,list,active,fn){
 function health(){
  const d=current(),t=Date.now()/1000;
  $('kst').textContent=tm(t)+' KST';
- const state=!d?'첫 집계 대기 · 12월 21일 시작':d.closed?'집계 종료':t-d.today.last_tick>150?'체결 지연 또는 중단':'최근 집계 수신';
+ const state=!d?'첫 집계 대기 · 12월 21일 시작':d.closed?'집계 종료':t-d.today.last_tick>150?(freshQ()&&packet.day===$('qday').value?'실시간 수신 중 · 저장 집계 지연':'체결 지연 또는 중단'):'최근 집계 수신';
  $('healthq').innerHTML='<b>● '+state+'</b>　'+(d?'체결 '+tm(d.today.last_tick)+' · 게시 '+tm(d.published)+' KST · 재연결 '+d.today.reconnects+'회':'9개 업종 · 18종목 · 모의 전용')+(err?' · '+err:'');
 }
 const wonQ=n=>Math.round(n).toLocaleString('ko-KR')+'원';
@@ -1343,15 +1343,32 @@ function draw(){
  $('statq').innerHTML=[['① → ② 상관',replay?null:q?.ab],['② → ① 상관',replay?null:q?.ba],['상대가격 Z',replay?null:q?.z]].map(([s,v])=>'<div><small>'+s+'</small><b>'+(v??'—')+'</b></div>').join('');
 }
 function renderQ(){updateQ();health();performance();draw();tiles();budgetLoad()}
+// A cached raw file can lag several publications while live ticks keep arriving.
+let nextBookCheck=0;
+async function recentBook(next){
+ const day=Object.keys(next).sort().pop(),d=next[day],now=Date.now();
+ if(!d||d.closed||now/1000-d.published<90||now<nextBookCheck||
+    !freshQ()||packet.day!==day||packet.tick<=d.published)return next;
+ nextBookCheck=now+90000;
+ try{
+  const res=await fetch('https://api.github.com/repos/thdndpk-svg/k-stock-force-tracker/contents/abc20.json?ref=abc20-results-20261221',
+   {headers:{Accept:'application/vnd.github.raw+json'},cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(5000)});
+  if(res.ok){
+   const newer=await res.json();
+   if(newer?.[day]?.published>d.published&&Object.keys(next).every(k=>newer[k]?.today?.metrics))return newer;
+  }
+ }catch{}
+ return next;
+}
 async function refreshQ(){
  if(busy||document.hidden||(!activeQ()&&!watching()))return;
  busy=true;$('reloadq').disabled=true;
  try{
  const res=await fetch('https://raw.githubusercontent.com/thdndpk-svg/k-stock-force-tracker/abc20-results-20261221/abc20.json?v='+Math.floor(Date.now()/20000),{cache:'no-store',signal:AbortSignal.timeout(12000)});
  if(!res.ok){if(res.status===404&&!latest()){err='아직 게시된 결과 없음';return}throw Error()}
- const next=await res.json(),days=Object.keys(next).sort().reverse(),prev=$('qday').value,old=latest();
+ const next=await recentBook(await res.json()),days=Object.keys(next).sort().reverse(),prev=$('qday').value,old=latest();
  if(!days.length||!days.every(s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&next[s]?.today?.metrics))throw Error();
- if(old&&next[old]?.published<book[old].published)return;
+ if(old&&(!next[old]||next[old].published<book[old].published))return;
  book=next;err='';$('qday').replaceChildren(...days.map(s=>new Option(s,s)));$('qday').value=prev!==old&&book[prev]?prev:days[0];
  }catch{err=latest()?'갱신 실패 · 이전 기록 표시':'수집 결과 연결 확인 필요'}
  finally{busy=false;$('reloadq').disabled=false;renderQ()}
