@@ -345,6 +345,11 @@ header{top:54px}
 <div class="deskBar"><strong>모의투자 현황</strong><div><button type="button" id="cashSmall" aria-pressed="true">10만원</button> <button type="button" id="cashLarge" aria-pressed="false">500만원</button></div></div>
 <small id="deskTime">선택일 기록 확인 중</small>
 <div id="deskTiles"><button type="button" id="viewD">D · 급등 초입</button><button type="button" id="viewE">E · 시초 돌파</button><button type="button" id="viewF">F · 눌림 반등</button><button type="button" id="viewG">G · 호가 우위</button></div>
+<details id="preopenPanel" style="margin:12px 0;padding:12px;border:1px solid #385369;border-radius:12px;line-height:1.55;overflow-wrap:anywhere">
+<summary style="cursor:pointer;font-weight:700">H · 장전 종목 예측과 오전 손익 비교 (10만원)</summary>
+<div id="preopenBox" aria-live="off">장전 확정 기록 대기</div>
+<small>전일 수급·거래대금·등락, 미국 지표와 공시 관련성을 반영한 순위 점수입니다. 상승 확률이 아닙니다. 개장 첫 5분 고점 돌파와 매수세를 확인한 뒤 다음 호가로 모의 체결합니다.</small>
+</details>
 <div id="deskDetail"></div><div id="deskNote"></div>
 <details><summary>진입과 청산 기준 · 독립 모의계좌</summary>
 <small>각 전략은 매일 선택한 원금으로 시작하며 오전 정산금을 오후로 이월합니다. 한 종목씩 정수 주식으로 계산하고 왕복 비용 0.30%를 매수 시 반영합니다. 실제 주문은 전송하지 않습니다.<br>
@@ -1270,8 +1275,8 @@ $('budgetForm').onsubmit=e=>{
 };
 $('budgetStrategy').onchange=$('budgetHold').onchange=()=>showBudget();
 window.addEventListener('abc-coverage',()=>showBudget());
-function runAccount(parts,k,m,from){
- let cash=amount,start=amount,holding=null,blocked=0,busy=0,expired=0,wins=0,n=0,logs=[];
+function runAccount(parts,k,m,from,capital=amount){
+ let cash=capital,start=capital,holding=null,blocked=0,busy=0,expired=0,wins=0,n=0,logs=[];
  const ix=[1,3,5,10].indexOf(m);
  for(const part of parts){
   const log=part.day>=from;
@@ -1387,6 +1392,51 @@ function deskAccount(r,k){
  const sales=f.trades.filter(x=>x.exit),last=f.trades.at(-1);
  const focus=Object.keys(r.scan||{}).sort((x,y)=>(r.scan[y][2]??-100)-(r.scan[x][2]??-100))[0];
  return {...f,focus,wait:r.scan?.[focus]?.[0],position:last&&!last.reason?last:null,count:sales.length,wins:sales.filter(x=>x.pnl>0).length,real:sales.reduce((sum,x)=>sum+x.pnl,0),mark:r.mark,trace:r.trace,signals:f.trades.length};
+}
+function paintPreopen(parts,day,live,m){
+ const box=$('preopenBox'), morning=parts.filter(x=>x.part==='am'||x.key?.endsWith('-am')||budgetCache.get(x.day+'-am')===x);
+ const row=morning.find(x=>x.day===day), p=row?.desk?.preopen;
+ const valid=x=>x?.desk?.preopen?.version===1&&!x.stale;
+ if(!valid(row)){
+  box.textContent=day+' · '+(row?.stale?'갱신 대기':p?.reason||'장전 확정 기록 대기');
+  return;
+ }
+ const rows=p.rows,top=rows.slice(0,p.top), seen=top.filter(x=>x.seen).length;
+ const settled=x=>valid(x)&&x.closed&&x.desk.preopen.rows.some(r=>r.seen)&&['topAccount','all'].every(k=>!x.desk.preopen[k].held);
+ const days=morning.filter(settled);
+ const summary=a=>{
+  const mark=a.held&&live&&row===livePaper&&a.mark&&row.sec-a.mark[0]<=3?a.mark[2]:null;
+  const v=a.held&&mark==null?null:a.real+(mark||0);
+  return '<b>'+(v==null?'미청산':profitQ(v)+' · '+pc(v/100000))+'</b><br><small>청산 '+a.count+'건 · 이익 '+a.wins+'건'+
+    (a.held?' · '+escQ(a.position.name)+' '+a.position.qty+'주':a.position?' · 체결 대기':!a.count?' · 미거래':'')+'</small>';
+ };
+ const avg=a=>{
+  const b=a.filter(x=>Number.isFinite(x.hour));
+  return b.length?(b.reduce((s,x)=>s+x.hour,0)/b.length).toFixed(2)+'% ('+b.length+'/'+a.length+')':'집계 대기';
+ };
+ const past=days.map(x=>x.desk.preopen);
+ const sum=k=>past.reduce((s,x)=>s+x[k].real,0);
+ const group=(label,html)=>'<div class="line"><span>'+label+'</span><span style="text-align:right">'+html+'</span></div>';
+ const current=settled(row)?'오전 정산':row.closed?'미수신 또는 미청산 · 비교 보류':live&&row===livePaper?'실시간':'저장 기록';
+ const codes=new Set(top.map(x=>x.code));
+ const filtered={...row,rows:row.rows.filter(r=>codes.has(r[1]))};
+ const report=a=>a.holding?'미청산':a.n?profitQ(a.pnl)+' ('+a.n+'건)':'미거래';
+ const abc=['A','B','C'].map(k=>group(k+'형',report(runAccount([row],k,m,day,100000))+' → '+
+    report(runAccount([filtered],k,m,day,100000)))).join('');
+ const picks=top.map((x,i)=>group((i+1)+'. '+escQ(x.name)+' · '+x.score+'점',
+   (x.seen?'체결 수신':'미수신')+'<br><small>수급 '+x.flow+'점 · 미국 '+(x.us==null?'자료 없음':x.us+'%')+' · 이슈 '+x.issue+'점</small>')).join('');
+ const trades=p.topAccount.trades.slice(-6).reverse().map(x=>group(escQ(x.name)+' · '+tm(x.signal),
+    x.exit?profitQ(x.pnl)+' · '+escQ(x.reason):x.qty?'보유 중':escQ(x.reason||'체결 대기'))).join('');
+ box.innerHTML='<small>'+day+' · '+current+' · '+tm(p.frozen)+' 확정 · 체결 수신 '+seen+'/'+top.length+'</small>'+
+   group('H · 장전 상위 '+top.length,summary(p.topAccount))+group('같은 조건 · 전체 '+rows.length,summary(p.all))+
+   '<small>같은 시초 돌파 조건 · 매일 각 10만원 · 비용 0.30% 포함 · 보유 중에는 평가액 포함</small>'+
+   '<p>ABC 오전 · 기존 → 장전 상위와 겹친 신호</p><small>'+m+'분 보유 · 각 10만원 · 실현손익과 거래 수</small>'+abc+
+   '<small>기존 ABC 신호에만 장전 선별을 적용한 별도 모의계산입니다. H와 진입·청산 규칙이 다릅니다.</small>'+
+   '<p>개장 후 1시간 평균 등락 · 호가와 비용 반영<br>상위 '+avg(top)+' · 전체 '+avg(rows)+'</p>'+
+   '<p>선택일까지 정산 '+days.length+'일 · 매일 원금 초기화<br>'+
+   (days.length?'H '+profitQ(sum('topAccount'))+' · 전체 '+profitQ(sum('all'))+' · 차이 '+profitQ(sum('topAccount')-sum('all')):'정산된 오전 기록 대기')+'</p>'+
+   '<small>수신된 오전 마감 기록만 합산 · 미청산·전량 미수신 제외 · 거래 없는 날 포함</small>'+picks+
+   '<p>H 최근 신호</p>'+(trades||'<small>'+escQ(p.topAccount.wait||'신호 대기')+'</small>');
 }
 function paintDesk(parts,day,live){
  const today=parts.filter(r=>r.day===day),r=today.at(-1),d=r?.desk,record=book[day],done=record?.closed;
@@ -1548,6 +1598,7 @@ function showBudget(){
  const status=missing?'기록 일부 미수신 · 정산 보류':enabled?(all?'누적':'당일')+' · '+m+'분 보유 · '+source:'첫 체결 기록 대기';
  $('budgetState').textContent='전략별 '+wonQ(amount)+' · '+status;
  try{paintEvents(parts,day,live)}catch{$('eventTime').textContent='이슈 자료 확인 필요';$('eventHeadline').textContent=$('eventImpact').textContent=$('eventRows').textContent=''}
+ try{paintPreopen(parts,day,live,m)}catch{$('preopenBox').textContent='장전 비교 자료 확인 필요'}
  try{paintDesk(parts,day,live)}catch{
   $('deskTime').textContent='전략별 자료 확인 필요';
   $('deskDetail').textContent='정산 보류';

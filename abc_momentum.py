@@ -8,6 +8,7 @@ from urllib.request import urlopen
 from abc_radar import Radar, shortlist, RISK, SECTOR
 from theme_engine import classify_stock
 import abc_events as events
+import abc_preopen
 from datetime import datetime
 
 PRICE = 'H0STCNT0'
@@ -306,6 +307,27 @@ class Desk:
         self.failed=set()
         self.since={PRICE:0,BOOK:0}
         self.paused=set()
+        self.trial = None
+        self.forecast = None
+
+    def paper_call(self, method, *args):
+        if self.trial and not self.trial.invalid:
+            try:
+                getattr(self.trial,method)(*args)
+            except Exception as exc:
+                self.trial.invalid = '비교 중지 · '+type(exc).__name__
+
+    def freeze_once(self, days):
+        if self.part != 'am' or self.forecast is not None:
+            return
+        try:
+            plan = self.radar.plan if self.radar else {}
+            snapshot = abc_preopen.freeze(plan,self.core,self.start,int(time.time()),days)
+            if 'rows' in snapshot:
+                self.trial = abc_preopen.Trial(snapshot,self.start,self.end,Account)
+            self.forecast = snapshot
+        except Exception as exc:
+            self.forecast = {'reason':'장전 자료 확인 필요 · '+type(exc).__name__}
 
     def refresh_events(self,now,days,fresh,extra=None):
         old=self.archive
@@ -324,6 +346,8 @@ class Desk:
             p=a.position
             if p and not p.get('qty') and self.factor(p['code'])['hold']:
                 a.cancel('위험 공시 확인')
+        self.freeze_once(days)
+        self.paper_call('risk',self.factor)
         summary={c:[x['points'],x['hold'],[r['key'] for r in x['reasons']]] for c,x in brief['hits'].items()}
         if not self.timeline or self.timeline[-1][1]!=summary:
             self.timeline.append([brief['checked'],summary])
@@ -345,6 +369,7 @@ class Desk:
         return bool(a)
 
     def reset(self):
+        self.paper_call('reset')
         self.pending.clear()
         self.paused.clear()
         self.failed.clear()
@@ -364,6 +389,7 @@ class Desk:
         if not self.tapes[c].ingest(t,p,v,flow,q,self.open_time,self.history.get(c,[])):return
         if self.large and c in self.large.pool:self.large.tick(c,t,p,v,flow)
         for a in self.books.values():a.trade(c,t,p,flow,q)
+        self.paper_call('trade',c,t,p,flow,q)
 
     def sample(self,t,tape):
         if self.large:
@@ -401,6 +427,8 @@ class Desk:
                 a.wait='개장 1시간 종료'
                 a.focus=None
 
+        self.paper_call('step',t,ranked,self.state)
+
     def view(self,now,full=False):
         acc={k:account_data(a,now,full) for k,a in self.books.items()}
         if self.large:
@@ -413,6 +441,12 @@ class Desk:
         data=dict(accounts=acc,names=dict(self.names),states=self.state,extra=self.channel[PRICE],
                   changes=self.changed,depth=self.channel[BOOK],status=self.rank_status,refresh=self.refresh,
                   blocked=sorted(self.failed),errors=self.errors,sec=self.last)
+        if self.part=='am':
+            try:
+                data['preopen'] = self.trial.view(now,full,account_data) if self.trial else (
+                    self.forecast or {'reason':'장전 확정 기록 없음'})
+            except Exception:
+                data['preopen'] = {'reason':'모의 비교 자료 오류'}
         if full:data['eventChanges']=self.timeline[-100:]
         if not self.radar and self.brief:data['brief']=self.brief
         if full and self.part=='am':
