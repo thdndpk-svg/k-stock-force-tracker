@@ -187,12 +187,12 @@ def build(payload,folder,now,with_events=False):
                     date=events.prior(now,DAYS).replace('-','')
                     rows=[x for x in rows if x.get('data_dt')==date]
                     if not rows:continue
-                fresh[src]=events.korean(rows,src)
+                fresh[src]=[dict(e,seen=int(f.stat().st_mtime)) for e in events.korean(rows,src)]
             archive=events.merge(datetime.now(KST),DAYS,fresh)
             idx=events.index(archive)
             universe={c:(r['name'],SECTOR.get(r['name'],classify_stock(r['name'])[0])) for c,r in market.items()}
             brief=events.brief(archive,idx,universe)
-            print('Event window',brief['since'],brief['total'],brief['kr'],brief['us'],brief['matched'],
+            print('Event window',brief['since'],brief['total'],brief['kr'],brief['us'],brief['matched'],'prevDocs',brief['prevDocs'],
                   [(k,x['ok'],brief['counts'].get(k,0)) for k,x in brief['feeds'].items()])
     except Exception as exc:
         print('Optional events unavailable',type(exc).__name__)

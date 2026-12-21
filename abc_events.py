@@ -7,7 +7,7 @@ from html import unescape
 import hashlib
 import json
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 
@@ -146,7 +146,10 @@ def dated(raw,day):
         if not name or not title:continue
         e=filing('전일공시',name,title,ident[1],at(day,clock[1]+clock[2]+'00') if clock else 0)
         if e:rows.append(e)
-    if not rows:raise ValueError('no verified previous-date rows')
+    if not rows:
+        print('DART list shape',len(raw),len(re.findall(r'<tr\b',page,re.I)),
+              page.count(day.replace('-','')),page.count('rcpNo'),page.count('openReportViewer'))
+        raise ValueError('no verified previous-date rows')
     return rows
 
 
@@ -167,7 +170,12 @@ def korean(rows,src='KIS'):
 
 def read(url,opener=urlopen):
     req=Request(url,headers={'User-Agent':'KStockForceTracker/1.0 public paper research'})
-    with opener(req,timeout=5) as f:
+    if url==FEEDS['DART']:req=url
+    if url.startswith('https://dart.fss.or.kr/dsac001/'):
+        path,post=url.split('?',1)
+        req=Request(path,data=post.encode('ascii'),headers={'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8',
+                    'Referer':'https://dart.fss.or.kr/dsac001/mainAll.do'})
+    with opener(req,timeout=8 if url.startswith('https://dart.fss.or.kr/') else 5) as f:
         raw=f.read(16000001 if url==PAGE else 2500001)
     if len(raw)>(16000000 if url==PAGE else 2500000):raise ValueError('oversize')
     return raw
@@ -178,7 +186,8 @@ def public(now,days,*,full=True,archive=True,opener=urlopen):
     jobs={'DART':FEEDS['DART']}
     if full:jobs.update(FEEDS)
     if archive:
-        jobs['전일공시']='https://dart.fss.or.kr/dsac001/search.ax?selectDate='+prev.replace('-','')+'&currentPage=1&maxResults=100'
+        jobs['전일공시']='https://dart.fss.or.kr/dsac001/search.ax?'+urlencode(dict(selectDate=prev.replace('-','.'),
+                            currentPage=1,maxResults=100,sort='time',order='desc',series='',corpType=''))
         jobs['cache']=PAGE
     result={}
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -190,7 +199,12 @@ def public(now,days,*,full=True,archive=True,opener=urlopen):
                 if k=='cache':result[k]=json.loads(raw).get('radar',{}).get('archive',{})
                 elif k=='전일공시':result[k]=dated(raw,prev)
                 else:result[k]=rss(k,raw)
-            except Exception:result[k]=None
+                if k!='cache':
+                    observed=int(datetime.now(KST).timestamp())
+                    result[k]=[dict(e,seen=observed) for e in result[k] if e['ts']<=observed]
+            except Exception as exc:
+                print('Public feed skipped',k,type(exc).__name__,getattr(exc,'code',0),type(getattr(exc,'reason',None)).__name__)
+                result[k]=None
     return result
 
 
@@ -280,4 +294,5 @@ def brief(archive,idx,universe):
     shown=sorted(hits.items(),key=lambda row:(not row[1]['hold'],-row[1]['points']))[:12]
     return dict(since=archive['since'],checked=archive['checked'],feeds=archive['feeds'],
                 counts=dict(counts),docs=headline,foreign=foreign[:7],local=local[:5],hits=dict(shown),
+                prevDocs=sum(e['id'].startswith(archive['since'].replace('-','')) for e in docs),
                 total=len(docs),us=len(foreign),kr=len(local),matched=len(hits))

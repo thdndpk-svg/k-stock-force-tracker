@@ -554,7 +554,8 @@ async def news_batch(client,full,archive):
             if response.get('rt_cd')!='0':
                 client.news_blocked=True
                 return None
-            return events.korean(output_rows(response))
+            observed=int(time.time())
+            return [dict(e,seen=observed) for e in events.korean(output_rows(response))]
         except KisAccessError:
             client.access_denied=True
         except KisTransientError as exc:

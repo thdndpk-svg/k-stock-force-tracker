@@ -1354,9 +1354,10 @@ function paintEvents(parts,day,live){
  };
  const feeds=Object.entries(b.feeds||{}),failed=feeds.filter(([,z])=>!z.ok).length;
  state.textContent=(upcoming?'다음 감시용':live?'장중 수집':'저장 기록')+' · '+b.since+'부터 · '+eventTimeText(b.checked)+' KST'+(failed?' · '+failed+'개 조회 보류':'');
- head.innerHTML=[['공시',b.total,b.docs],['국내 이슈',b.kr,b.local],['미국 이슈',b.us,b.foreign]].map(([key,n,arr])=>'<div><b>'+key+' '+qty(n)+'건</b><div>'+label(arr?.[0])+'</div></div>').join('');
+ head.innerHTML=[['공시',b.total,b.docs],['국내 이슈',b.kr,b.local],['미국 이슈',b.us,b.foreign]].map(([key,n,arr])=>'<div><b>'+key+' '+(key==='공시'&&!n&&(!b.feeds?.DART?.ok||!b.feeds?.['전일공시']?.ok)?'미확인':qty(n)+'건')+'</b><div>'+label(arr?.[0])+'</div></div>').join('');
  const hits=Object.entries(b.hits||{}),applied=(plan.picks||[]).filter(r=>r.context?.points>0);
- impact.textContent='관련 종목 '+qty(b.matched)+'개 · D형 가점 '+applied.length+'개'+(applied.length?'　'+applied.slice(0,3).map(r=>r.name+' +'+r.context.points).join(' / '):'');
+ const prev=b.feeds?.['전일공시'],coverage=Number.isInteger(b.prevDocs)?'전 거래일 공시 '+(prev?.ok||b.prevDocs?qty(b.prevDocs)+'건':'확인 불가')+' · ':'';
+ impact.textContent=coverage+'관련 종목 '+qty(b.matched)+'개 · D형 가점 '+applied.length+'개'+(applied.length?'　'+applied.slice(0,3).map(r=>r.name+' +'+r.context.points).join(' / '):'');
  const show=e=>{
   const url=link(e),flag=e.risk?'위험 공시':e.caution?'주의 문구':'';
   return '<div class="evtLine">'+(flag?'<span class="evtWarn">'+flag+' · </span>':'')+(url?'<a target="_blank" rel="noopener noreferrer" href="'+safe(url)+'">'+label(e)+'</a>':label(e))+
@@ -1366,7 +1367,7 @@ function paintEvents(parts,day,live){
   const r=plan.picks?.find(x=>x.code===c);
   return '<div class="evtLine"><b>'+safe(h.name)+'</b> · '+(h.hold?'위험 공시로 진입 보류':r?'D형 감시':'관련 자료')+eventReason({context:h,order:r?.order})+'</div>';
  }).join('');
- const sources=feeds.map(([k,z])=>'<span class="'+(z.ok?'':'evtWarn')+'">'+safe(k)+' · '+(z.ok?'조회 성공 '+tm(z.check):'조회 보류'+(z.success?' · 직전 '+eventTimeText(z.success):''))+'</span>').join('');
+ const sources=feeds.map(([k,z])=>'<span class="'+(z.ok?'':'evtWarn')+'">'+safe(k)+' · '+(z.ok?'조회 성공 '+eventTimeText(z.check):'조회 보류'+(z.success?' · 직전 '+eventTimeText(z.success):''))+'</span>').join('');
  rows.innerHTML=(reasons||'<small>연결된 종목 없음</small>')+'<div class="evtGrid">'+[b.docs,b.local,b.foreign].map(arr=>'<div>'+arr.map(show).join('')+'</div>').join('')+'</div><div class="evtSource">'+sources+'</div>';
  state._seq=sig;
 }

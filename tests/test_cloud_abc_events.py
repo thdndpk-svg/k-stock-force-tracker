@@ -47,6 +47,7 @@ class TestWindow(unittest.TestCase):
         b=e.merge(NOW,c.DAYS,{'DART':rows,'전일공시':x})
         self.assertEqual(len(b['items']),1)
         self.assertFalse(b['items'][0]['dateOnly'])
+        self.assertEqual(e.brief(b,e.index(b),{})['prevDocs'],1)
         with self.assertRaises(ValueError):e.dated(html,'2026-12-20')
         with self.assertRaises(ValueError):e.rss('DART',b'<!DOCTYPE abc><rss/>')
 
