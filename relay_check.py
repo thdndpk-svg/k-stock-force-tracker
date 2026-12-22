@@ -24,7 +24,7 @@ async def check():
         browser = await pw.chromium.launch(channel="chrome",headless=True)
         page = await browser.new_page(viewport=dict(width=390,height=844))
         now = int(time.time())
-        day = c.abc_capital.FIRST
+        day = c.DAYS[0]  # The relay emits the timing sample only on the original test date.
         capital = 100123
         fund = dict(since=day, amount=capital)
         relay = stream.Relay(stream.endpoint(),day,list(c.NAMES))
