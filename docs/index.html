@@ -297,6 +297,25 @@ header{top:54px}
 @media(max-width:840px){#fastDesk .boardD,#fastDesk .newsD{grid-template-columns:minmax(0,1fr)}#fastDesk .panelD{padding:12px}#fastDesk .rowD{font-size:12px;gap:6px}#fastDesk .metaD{gap:5px}#fastDesk .valueD{font-size:24px}}
 </style>
 <div id="fastDesk">
+<style>
+#waveDesk{margin-bottom:14px;overflow-wrap:anywhere;line-height:1.5}
+#waveDesk .waveGraph{background:#091724;border:1px solid #243f50;border-radius:10px;padding:10px;min-width:0}
+#waveDesk .waveGraph svg{display:block;width:100%;max-height:235px}
+#waveDesk .waveGraph small{font-size:11px}
+#waveDesk .waveAction{color:#ffd689;font-weight:700}
+#waveDesk .metaD small{font-weight:400}
+</style>
+<section id="waveDesk" class="panelD primaryD" aria-label="한 종목 파동 매매">
+ <div class="flex"><strong>J · 한 종목 파동 매매</strong><small id="waveTime">기록 확인 중</small></div>
+ <small>오전·오후 각 10만원 모의 · 한 종목 고정 · 파동별 매도 기준</small>
+ <div id="waveBody"></div>
+ <details><summary>종목 선택과 반복 매매 기준</summary>
+ <small>구간 내 계속 구독하는 종목 중 약 30초간 0.7% 이상 오르고 거래대금이 5천만원 이상인 매수 가능 종목을 찾습니다. 처음 조건을 통과한 시점에 상승률이 가장 큰 한 종목만 선택합니다. 공시 제한, 예산 초과, 호가 차이 0.2% 초과, 당일 등락률 0% 이하 또는 15% 이상은 매수하지 않습니다.<br>
+ 최근 30초의 체결가 변화폭 중앙값과 호가 차이 중 큰 값을 기준폭으로 씁니다. 왕복 비용과 호가 차이, 반등폭, 기준폭을 더한 만큼 고점에서 내려와야 눌림으로 봅니다. 저점에서 2초 이상 지나 호가 차이의 두 배와 기준폭 중 큰 값만큼 반등하면 진입을 검토합니다. 신호 다음 초부터 5초 안에 매도 1호가와 잔량을 확인해 한 번만 매수합니다.<br>
+ 직전 고점까지 비용을 빼고도 기준폭 이상의 여유가 있어야 삽니다. 매수 후 체결가가 직전 고점을 회복하고 매수 1호가로 순이익이 나면 매도를 결정합니다. 저점보다 기준폭만큼 더 밀리면 손절합니다. 비용 회수 후 기준폭의 두 배 이상 오르면 최고 매수 호가에서 기준폭만큼 내릴 때 수익을 보호합니다. 구간 종료 15초 전부터는 청산을 시도합니다.<br>
+ 매도 결정 다음 초 이후 잔량이 충분한 매수 1호가로 정산합니다. 왕복 비용 0.30%를 한 번 반영하며 체결 시점에 따라 손익이 달라집니다. 최근 세 번의 하락 시간 중앙값 절반으로 최소 하락 시간(3~15초)을, 저점 간격 중앙값으로 눌림 관찰 한도(30~180초)를 조절합니다. 두 번 연속 손실 또는 구간 실현손실 2% 이상이면 다음 진입을 중단합니다.</small>
+ </details>
+</section>
 <section id="pickDesk" class="panelD primaryD" style="margin-bottom:14px;overflow-wrap:anywhere" aria-label="발굴 종목 자동 모의투자">
  <div class="flex"><strong>I · 발굴 종목 자동 모의투자</strong><small id="pickTime">기록 확인 중</small></div>
  <small>오전·오후 각각 10만원 · 한 번에 한 종목 · 실주문 없음</small>
@@ -1454,6 +1473,55 @@ function paintPreopen(parts,day,live,m){
    '<small>수신된 오전 마감 기록만 합산 · 미청산·전량 미수신 제외 · 거래 없는 날 포함</small>'+picks+
    '<p>H 최근 신호</p>'+(trades||'<small>'+escQ(p.topAccount.wait||'신호 대기')+'</small>');
 }
+function waveGraph(a){
+ const pts=a.chart||[];
+ if(pts.length<2)return '<small>실제 체결 두 시점부터 가격선을 표시합니다.</small>';
+ const first=pts[0][0],end=pts.at(-1)[0],flags=[];
+ for(const r of a.trades||[]){
+  if(r.entry>=first&&r.entry<=end)flags.push([r.entry,r.buy,'매수','#5de6ce']);
+  if(r.exit>=first&&r.exit<=end)flags.push([r.exit,r.sell,'매도','#f9b777']);
+ }
+ const prices=[...pts,...flags].map(r=>r[1]),high=Math.max(...prices),low=Math.min(...prices);
+ const x=t=>+(18+324*(t-first)/Math.max(1,end-first)).toFixed(1);
+ const y=p=>+(high===low?78:124-94*(p-low)/(high-low)).toFixed(1);
+ const path=pts.map(([t,p],i)=>(i&&t-pts[i-1][0]<=4?'L':'M')+x(t)+' '+y(p)).join(' ');
+ return '<div class="flex"><small>체결가 · 최근 '+pts.length+'개 시점</small><small><span class="upD">● 매수</span>　<span style="color:#f9b777">● 매도</span></small></div>'+
+ '<svg viewBox="0 0 360 154" role="img" aria-label="선택 종목 체결가와 모의매수·매도 지점">'+
+ [30,77,124].map(n=>'<path stroke="#213c4f" d="M12 '+n+'H348"/>').join('')+
+ '<path stroke="#8bbfff" stroke-width="2.1" stroke-linejoin="round" fill="none" d="'+path+'"/>'+
+ flags.map(([t,p,label,color])=>'<circle cx="'+x(t)+'" cy="'+y(p)+'" r="4.6" stroke="#0c1726" fill="'+color+'"><title>'+tm(t)+' '+label+' '+wonQ(p)+'</title></circle>').join('')+
+ '<g fill="#bbd1e5" font-size="12"><text x="12" y="16">고가 '+wonQ(high)+'</text><text x="348" y="16" text-anchor="end">저가 '+wonQ(low)+'</text><text x="12" y="147">'+tm(first)+'</text><text x="348" y="147" text-anchor="end">'+tm(end)+'</text></g></svg>';
+}
+function paintWave(parts,day,live){
+ const periods=parts.filter(v=>v.day===day),r=periods.at(-1),a=r?.desk?.wave;
+ const box=$('waveBody'),ts=r?.desk?.sec||r?.asof,active=live&&!r?.closed&&!r?.stale;
+ const state=r?.stale?'지연':r?.closed?'구간 종료':active?'● 실시간':'저장 기록';
+ $('waveTime').textContent=a?day+' · '+(a.part==='pm'?'오후':'오전')+' · '+state+' '+tm(ts):day||'거래일 대기';
+ if(!a||a.error||a.base!==100000){
+  box.textContent=a?.error?'파동 계좌 오류 · 검증 보류':day&&day<='2026-12-22'?'도입 전 · 과거 기록은 그대로 유지합니다.':'파동 계좌 자료 대기';
+  return;
+ }
+ const E=escQ,p=a.position,held=!!p?.qty,mark=held&&active&&a.mark&&ts>=a.mark[0]&&ts-a.mark[0]<=3?a.mark:null;
+ const net=held&&!mark?null:a.real+(mark?.[2]||0),color=n=>n>0?'upD':n<0?'downD':'';
+ const mode=r.closed?(held?'미청산':p?'미체결':'구간 종료'):E(a.wait);
+ const last=a.chart?.at(-1),h=a.detected;
+ const head=a.code?E(a.name)+' · '+E(a.code):'급등주 탐색';
+ const why=h?tm(h.time)+' 포착 · 30초 +'+Number(h.rise).toFixed(2)+'% · 거래대금 '+(h.value/1e8).toFixed(2)+'억':'상시 구독 '+Number(a.watched)+'종목 · 비교 가능 '+Number(a.ready)+'종목';
+ const levels=p||a.levels;
+ const desc=held?Number(p.qty)+'주 × '+wonQ(p.buy)+' · '+(p.decision?E(p.why):'매수가 대비 '+(mark?pc(mark[1]/p.buy-1):'평가 대기')):(p?'신호 '+tm(p.signal)+' · 기준 '+wonQ(p.trigger):'보유 없음');
+ const cells=(label,v)=>'<div><small>'+label+'</small><b>'+v+'</b></div>';
+ const list=(a.trades||[]).slice(-5).reverse().map(tr=>'<div class="rowD"><div>신호 '+tm(tr.signal)+'<small>하락 '+Number(tr.down)+'초 · 저점 '+wonQ(tr.low)+'</small></div><div>'+(tr.qty?Number(tr.qty)+'주 × '+wonQ(tr.buy)+'<small>매수 '+tm(tr.entry)+'</small>':'진입 전')+'</div><div>'+(tr.exit?'<b class="'+color(tr.pnl)+'">'+profitQ(tr.pnl)+' · '+pc(tr.pnl/tr.cost)+'</b><small>매도 '+tm(tr.exit)+' · '+wonQ(tr.sell)+'<br>'+E(tr.reason)+'</small>':E(tr.reason||mode))+'</div></div>').join('');
+ const am=periods.find(x=>x.desk?.wave?.part==='am'),prior=am?.desk?.wave;
+ const morning=a.part==='pm'?'<small>오전 독립 계좌 · '+(am?.closed&&!am.stale&&!prior.error?E(prior.name||'미선정')+' · 매도 '+Number(prior.count)+'건 · 실현 '+profitQ(prior.real)+(prior.position?.qty?' · 미청산 있음':''):'기록 미확인')+'</small>':'';
+ box.innerHTML='<div class="boardD"><div><h3>'+head+'</h3><small>'+why+'</small><div class="waveAction">'+mode+'</div>'+
+ '<div class="valueD '+color(net)+'">'+(net===null?'평가 보류':profitQ(net)+' · '+pc(net/a.base))+'</div><small>'+desc+'</small>'+
+ (levels?'<div class="metaD">'+cells(held&&p.floor>p.stop?'이익 보호선':'저점 이탈선',wonQ(levels.floor??levels.stop))+cells(held?'매수 1호가':'반등 확인가',held?(mark?wonQ(mark[1]):'—'):wonQ(levels.bounce))+cells('직전 고점',wonQ(levels.target))+'</div><small>기준폭 '+wonQ(levels.buffer)+' · 호가 차이 '+wonQ(levels.spread)+' · 가격 변동폭 '+wonQ(levels.noise)+'</small>':'')+
+ '<div class="metaD">'+cells('현금',wonQ(a.cash))+cells('실현',profitQ(a.real))+cells('평가',mark?profitQ(mark[2]):'—')+'</div>'+morning+
+ '</div><div class="waveGraph">'+(last?waveGraph(a):'<small>종목이 정해지면 실제 체결가와 매수·매도 지점이 표시됩니다.</small>')+
+ '<div class="metaD">'+cells('최근 체결',last?wonQ(last[1]):'—')+cells('저점 간격',a.period?Number(a.period)+'초':'관측 중')+cells('최소 하락',Number(a.minDown)+'초')+'</div></div></div>'+
+ '<div class="flex"><b>반복 매매 기록</b><small>신호 '+Number(a.signals)+' · 매수 '+Number(a.buys)+' · 매도 '+Number(a.count)+'</small></div>'+list;
+}
+
 function paintDiscovery(parts,day,live){
  const rows=parts.filter(r=>r.day===day),last=rows.at(-1);
  const panel=$('pickBody'),stamp=$('pickTime'),E=escQ;
@@ -1645,6 +1713,7 @@ function showBudget(){
  $('budgetState').textContent='전략별 '+wonQ(amount)+' · '+status+(resume&&!missing?' · 12/22 오전 누락, 직전 정산금 이월':'');
  try{paintEvents(parts,day,live)}catch{$('eventTime').textContent='이슈 자료 확인 필요';$('eventHeadline').textContent=$('eventImpact').textContent=$('eventRows').textContent=''}
  try{paintPreopen(parts,day,live,m)}catch{$('preopenBox').textContent='장전 비교 자료 확인 필요'}
+ try{paintWave(parts,day,live)}catch{$('waveBody').textContent='파동 계좌 표시 보류'}
  try{paintDiscovery(parts,day,live)}catch{$('pickBody').textContent='발굴 계좌 표시 보류'}
  try{paintDesk(parts,day,live)}catch{
   $('deskTime').textContent='전략별 자료 확인 필요';

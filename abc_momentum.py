@@ -9,6 +9,7 @@ from abc_radar import Radar, shortlist, RISK, SECTOR
 from theme_engine import classify_stock
 import abc_events as events
 import abc_preopen
+from abc_wave import Wave
 from datetime import datetime
 
 PRICE = 'H0STCNT0'
@@ -409,6 +410,14 @@ class Desk:
         self.movers=[]
         self.pick_risks=set()
         self.discovery=Discovery(end)
+        self.wave=Wave(start,end,part)
+
+    def wave_call(self,method,*args):
+        if self.wave.error:return
+        try:getattr(self.wave,method)(self,*args)
+        except Exception as exc:
+            self.wave.error=type(exc).__name__
+            self.errors+=1
 
     def discovery_call(self,method,*args):
         a=self.discovery
@@ -478,6 +487,7 @@ class Desk:
 
     def reset(self):
         self.paper_call('reset')
+        self.wave.reset()
         self.discovery.mark=None
         self.discovery.weak=0
         if self.discovery.position and not self.discovery.position.get('qty'):
@@ -503,6 +513,7 @@ class Desk:
         for a in self.books.values():a.trade(c,t,p,flow,q)
         self.paper_call('trade',c,t,p,flow,q)
         self.discovery_call('tick',c,t,p,flow,q)
+        self.wave_call('tick',c,t,p,flow,q)
 
     def sample(self,t,tape):
         if self.large:
@@ -543,6 +554,7 @@ class Desk:
         self.paper_call('step',t,ranked,self.state)
         self.pick_risks=risks
         self.discovery_call('scan',t)
+        self.wave_call('sample',t)
 
     def view(self,now,full=False):
         acc={k:account_data(a,now,full) for k,a in self.books.items()}
@@ -562,6 +574,7 @@ class Desk:
                     self.forecast or {'reason':'장전 확정 기록 없음'})
             except Exception:
                 data['preopen'] = {'reason':'모의 비교 자료 오류'}
+        data['wave']=self.wave.view(now,full)
         data['discovery']=dict(self.discovery.snapshot(now,full),part=self.part)
         if full:data['eventChanges']=self.timeline[-100:]
         if not self.radar and self.brief:data['brief']=self.brief
