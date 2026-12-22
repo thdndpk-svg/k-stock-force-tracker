@@ -4,7 +4,7 @@ from datetime import datetime
 import abc_events as events
 
 
-def freeze(plan, core, start, now, days):
+def freeze(plan, core, start, now, days, capital=100000):
     """Rank already subscribed affordable stocks once. Scores are not probabilities."""
     if now >= start:
         return {'reason': '개장 전 확정 실패'}
@@ -16,7 +16,7 @@ def freeze(plan, core, start, now, days):
     for x in plan.get('picks', []):
         c = x['code']
         ctx = x.get('context') or {}
-        if c not in core or x.get('veto') or ctx.get('hold') or not 0 < x['price'] <= 99700:
+        if c not in core or x.get('veto') or ctx.get('hold') or not 0 < x['price']*1003 <= capital*1000:
             continue
         if any(max(e['seen'], e['ts']) > now for e in ctx.get('reasons', [])):
             continue
@@ -43,12 +43,12 @@ def freeze(plan, core, start, now, days):
 
 
 class Trial:
-    def __init__(self, snapshot, start, end, account):
+    def __init__(self, snapshot, start, end, account, capital=100000):
         self.snap = snapshot
         self.start = start
         self.pool = {r['code'] for r in snapshot['rows']}
         self.top = {r['code'] for r in snapshot['rows'][:snapshot['top']]}
-        self.books = {k:account('E',100000,end,False) for k in ('all','top')}
+        self.books = {k:account('E',capital,end,False) for k in ('all','top')}
         self.coverage = {}
         self.quotes = {}
         self.invalid = ''

@@ -280,8 +280,8 @@ def account_data(a,now,full):
 
 class Discovery(Account):
     """I: buy the best executable discovery on a later quote, isolated per session."""
-    def __init__(self,end):
-        super().__init__('I',100000,end,False)
+    def __init__(self,end,capital=100000):
+        super().__init__('I',capital,end,False)
         self.sampled={}
         self.wait_seconds={}
         self.candidates=[]
@@ -383,7 +383,8 @@ class Discovery(Account):
 
 
 class Desk:
-    def __init__(self,start,end,part,names,radar):
+    def __init__(self,start,end,part,names,radar,capital=None):
+        self.capital=capital or 100000
         self.start,self.end,self.part=start,end,part
         self.open_time=start if part=='am' else start-3600
         self.names=dict(names)
@@ -394,9 +395,9 @@ class Desk:
         self.factors={}
         self.brief=radar.plan.get('brief',{}) if radar else {}
         self.timeline=[]
-        self.large=Radar(radar.plan,5000000) if radar else None
+        self.large=Radar(radar.plan,5000000) if radar and capital is None else None
         if self.large and part=='pm':self.large.base=self.large.cash=None
-        self.books={k+str(cap):Account(k,cap,end,part=='pm') for cap in BUDGETS for k in LABEL}
+        self.books={k+str(cap):Account(k,cap,end,part=='pm') for cap in ((capital,) if capital else BUDGETS) for k in LABEL}
         self.tapes={c:Tape() for c in names}
         self.history={}
         self.state={}
@@ -418,10 +419,10 @@ class Desk:
         self.forecast = None
         self.movers=[]
         self.pick_risks=set()
-        self.discovery=Discovery(end)
-        self.wave=Wave(start,end,part)
-        self.learning=Experiment(Discovery(end),Wave(start,end,part))
-        self.evolution=Evolution(start,end,part)
+        self.discovery=Discovery(end,self.capital)
+        self.wave=Wave(start,end,part,capital=self.capital)
+        self.learning=Experiment(Discovery(end,self.capital),Wave(start,end,part,capital=self.capital))
+        self.evolution=Evolution(start,end,part,self.capital)
 
     def wave_call(self,method,*args):
         if self.wave.error:return
@@ -450,9 +451,9 @@ class Desk:
             return
         try:
             plan = self.radar.plan if self.radar else {}
-            snapshot = abc_preopen.freeze(plan,self.core,self.start,int(time.time()),days)
+            snapshot = abc_preopen.freeze(plan,self.core,self.start,int(time.time()),days,self.capital)
             if 'rows' in snapshot:
-                self.trial = abc_preopen.Trial(snapshot,self.start,self.end,Account)
+                self.trial = abc_preopen.Trial(snapshot,self.start,self.end,Account,self.capital)
             self.forecast = snapshot
         except Exception as exc:
             self.forecast = {'reason':'장전 자료 확인 필요 · '+type(exc).__name__}
@@ -489,6 +490,8 @@ class Desk:
 
     def carry(self,record):
         if not record.get('closed'):return False
+        fund=record.get('fund',{})
+        if fund.get('fallback') or fund.get('amount',self.capital)!=self.capital:return False
         a=record.get('desk',{}).get('accounts',{})
         for k,account in [*self.books.items(),('D5000000',self.large)]:
             if account is None or account.base is not None:continue
@@ -584,7 +587,7 @@ class Desk:
                 c=max(self.large.state,key=lambda code:(self.large.state[code][0]=='조건 충족',
                     self.large.priority(code) if len(self.large.state[code])>=6 and self.large.state[code][4] is not None else -1))
                 large.update(focus=c,wait=self.large.state[c][0])
-        data=dict(accounts=acc,names=dict(self.names),states=self.state,extra=self.channel[PRICE],
+        data=dict(capital=self.capital,accounts=acc,names=dict(self.names),states=self.state,extra=self.channel[PRICE],
                   changes=self.changed,depth=self.channel[BOOK],status=self.rank_status,refresh=self.refresh,
                   blocked=sorted(self.failed),errors=self.errors,sec=self.last)
         if self.part=='am':
@@ -630,7 +633,7 @@ class Desk:
             if old and self.channel[BOOK]==old:return None
         else:
             if old and (t-self.since[kind]<100 or self.pinned(old)):return None
-            choices=[(s['rank'],c) for c,s in self.state.items() if s.get('ask',100001)<=99700
+            choices=[(s['rank'],c) for c,s in self.state.items() if 0<(s.get('ask') or 0)*1003<=self.capital*1000
                      and s.get('value',0)>0 and (c!=self.dynamic or t-self.since[PRICE]<220)]
             new=max(choices)[1] if choices else None
             if old==new or (not new and old!=self.dynamic):return None
@@ -782,7 +785,12 @@ async def scan_market(d,client=None):
                 await asyncio.sleep(90)
                 continue
             await asyncio.sleep(1.2)
-            raw=await asyncio.to_thread(client.affordable_movers)
+            ceiling=min(999999999,d.capital*1000//1003)
+            if ceiling<1:
+                d.rank_status='매수 가능 가격 없음'
+                await asyncio.sleep(60)
+                continue
+            raw=await asyncio.to_thread(client.affordable_movers,ceiling=ceiling)
             if raw.get('rt_cd')!='0':
                 d.rank_status='순위 조회 거절'
                 client.rank_blocked=True
@@ -792,11 +800,11 @@ async def scan_market(d,client=None):
             market={r['code']:r for r in rows if 0<r['change_rate']<15}
             if not market:
                 await asyncio.sleep(2)
-                more=await asyncio.to_thread(client.volume_rank,affordable=True)
+                more=await asyncio.to_thread(client.volume_rank,affordable=True,ceiling=ceiling)
                 for r in market_rows_from_volume_rank(more):
                     if 0<r['change_rate']<15:market[r['code']]=r
             plan=d.radar.plan if d.radar else {}
-            selected,_=shortlist(market,{},plan.get('signals',{}),plan.get('news') or [],d.core,d.event_index)
+            selected,_=shortlist(market,{},plan.get('signals',{}),plan.get('news') or [],d.core,d.event_index,d.capital)
             d.movers=selected
             d.ranking=[r for r in selected if r['code'] not in d.core]
             # Also consider newly admitted candidates from the regular mobile refresh.

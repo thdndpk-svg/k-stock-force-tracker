@@ -95,12 +95,13 @@ def check_paper(tape,day,part,now):
     if not n or n!=min(5,len(rows)) or len(codes)!=n:return 'H-rank'
     if codes.intersection(tape.get('rejected',[])):return 'H-rejected'
     if not any(r.get('seen') for r in rows[:n]):return 'H-no-quotes'
+    capital=tape.get('fund',{}).get('amount',100000)
     for key in ('topAccount','all'):
         a=h.get(key) or {}
-        if a.get('base')!=100000 or not 0<=a['wins']<=a['count']<=a['buys']<=a['signals']:
+        if a.get('base')!=capital or not 0<=a['wins']<=a['count']<=a['buys']<=a['signals']:
             return 'H-account'
         if key=='topAccount' and any(x['code'] not in codes for x in a['trades']):return 'H-universe'
-        if not a['held'] and a['cash']!=100000+a['real']:return 'H-balance'
+        if not a['held'] and a['cash']!=capital+a['real']:return 'H-balance'
         if a['held'] and now>=end:return 'H-unsettled'
         if any(x.get('exit') and not x['signal']<x['entry']<x['exit'] for x in a['trades']):
             return 'H-fill-order'

@@ -54,8 +54,8 @@ function paperMessage(o:any){
  const tm=new Date(o.at*1000+32400000).toISOString().slice(11,19);
  const title=o.strategy+"형 모의"+(sale?"매도":"매수")+" · "+o.name+" "+o.qty+"주";
  const body=sale?
-  "순손익 "+sign(o.pnl)+won(o.pnl)+" ("+pct(o.pnl,o.cost)+") · "+won(o.buy)+" → "+won(o.sell)+"\n계좌 누적 "+pct(o.balance-100000,100000)+" · "+tm+" · 1분":
-  "주당 "+won(o.buy)+" · 비용 포함 "+won(o.cost)+"\n"+tm+" · 10만원 기준 · 1분 보유";
+  "순손익 "+sign(o.pnl)+won(o.pnl)+" ("+pct(o.pnl,o.cost)+") · "+won(o.buy)+" → "+won(o.sell)+"\n계좌 누적 "+pct(o.balance-(o.capital??100000),o.capital??100000)+" · "+tm+" · 1분":
+  "주당 "+won(o.buy)+" · 비용 포함 "+won(o.cost)+"\n"+tm+" · "+won(o.capital??100000)+" 기준 · 1분 보유";
  return {title,body,tag:["paper",o.entry,o.strategy,o.code,o.side].join("-")};
 }
 async function paperDelivery(m:any,sub:any){
@@ -105,12 +105,30 @@ async function signal(x:any){
  }
  return reply({state:"processed",count});
 }
+// Virtual capital only. A trading day's budget cannot be changed after 08:30 KST.
+async function capital(save?:number){
+ const days=["2026-12-23","2026-12-24","2026-12-28","2026-12-29","2026-12-30",
+ "2027-01-04","2027-01-05","2027-01-06","2027-01-07","2027-01-08","2027-01-11",
+ "2027-01-12","2027-01-13","2027-01-14","2027-01-15","2027-01-18","2027-01-19","2027-01-20"];
+ const earliest=new Date(Date.now()+(9*60+24*60-510)*60000).toISOString().slice(0,10);
+ const next=days.find(d=>d>=earliest);
+ if(save!==undefined){
+  if(!next||!Number.isSafeInteger(save)||save<1||save>1e10)return reply({},400);
+  const changed=await db`insert into abc_push.paper_capital(effective,amount)
+   select ${next}::date,${save}::bigint where (clock_timestamp() at time zone 'Asia/Seoul')<${next}::date+time '08:30'
+   on conflict(effective) do update set amount=excluded.amount returning amount`;
+  if(!changed.length)return reply({},409);
+ }
+ const rows=await db`select effective::text as day,amount::bigint as amount from abc_push.paper_capital order by effective`;
+ return reply({next:next??null,plans:rows.map(r=>[r.day,Number(r.amount)])});
+}
 Deno.serve(async req=>{
  if(req.method==="OPTIONS")return reply({});
  if(req.method!=="POST"||Number(req.headers.get("content-length"))>16000)return reply({},400);
  try{
  const raw=await req.text();if(raw.length>16000)return reply({},400);
  const x=JSON.parse(raw);
+ if(x.op==="paperBudget")return await capital();
  if(x.op==="receipt"){
  if(req.headers.get("origin")!==origin||typeof x.receipt!=="string"||!/^([a-f0-9-]{36})$/.test(x.receipt))return reply({},403);
  const now=Date.now();
@@ -146,6 +164,7 @@ Deno.serve(async req=>{
  }
  const [ok]=await db`select 1 from abc_push.settings where owner_hash=${owner} and id=1`;
  if(!ok)return reply({},403);
+ if(x.op==="saveBudget"&&Number.isSafeInteger(x.amount))return await capital(x.amount);
  // Rebuild only the two known demonstration payloads for their paired recipient.
  if(x.op==="recoverDemo"){
  const rows=await db`select event_id,phone_ms,sent_ms from abc_push.delivery

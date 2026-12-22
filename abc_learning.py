@@ -81,6 +81,8 @@ class Experiment:
             if desk is None:
                 return await asyncio.wait_for(asyncio.to_thread(history,x,self.part),5)
             record=await asyncio.wait_for(asyncio.to_thread(read_session,x,self.part),5)
+            if record.get('fund',{}).get('amount',100000)!=self.wave.base or record.get('fund',{}).get('fallback'):
+                raise ValueError('different simulation principal')
             source[x]=record
             if not isinstance(record,dict):raise ValueError('invalid period')
             return history(x,self.part,record)
@@ -176,7 +178,7 @@ class Experiment:
         if (not flow or not q or not q[2]>q[3]>0 or min(flow[3:5])<1 or
                 c in d.paused or self.wave.blocked(d,c)):return
         if not entry:
-            if q[2]*1003<=100000000:
+            if q[2]*1003<=self.wave.base*1000:
                 self.pending[c] = (signal,key,t,q[2])
             return
         bps = round(10000*(q[3]/ask-1)-30)
@@ -219,7 +221,7 @@ class Experiment:
             row=d.tapes[c].last
             if not row or c in self.pending or not 0<=t-row[0]<=2:continue
             _,p,_,flow,q=row
-            if (not q or not flow or q[2]*1003>100000000 or min(flow[3:5])<1 or
+            if (not q or not flow or q[2]*1003>self.wave.base*1000 or min(flow[3:5])<1 or
                     not 0<q[6]<15 or q[2]*1000>q[3]*1002 or self.wave.blocked(d,c)):continue
             key=bucket(d,c)
             if key:self.pending[c]=(t,key,0,0)

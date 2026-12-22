@@ -53,26 +53,26 @@ def variants(h,reverse):
     return output
 
 
-def compact(rows):
+def compact(rows,capital=CAPITAL):
     """Only settled, complete sessions can enter a subsequent comparison."""
-    return {k:[a['n'],a['balance']-CAPITAL,round(a['dd']*CAPITAL),
+    return {k:[a['n'],a['balance']-capital,round(a['dd']*capital),
                int(bool(a['held'] or a['gaps']))] for k,a in rows.items()}
 
 
-def valid_table(table):
+def valid_table(table,capital=CAPITAL):
     if not isinstance(table,list) or len(table)!=3:return False
     for profile in table:
         if set(profile)!=set(lab.KEYS):return False
         for r in profile.values():
             if len(r)!=4 or not all(type(z)==int for z in r):return False
             n,pnl,dd,gap=r
-            if not (0<=n<=10000 and -CAPITAL<=pnl<=100*CAPITAL and
-                    -CAPITAL<=dd<=0 and gap in (0,1)):return False
+            if not (0<=n<=10000 and -capital<=pnl<=100*capital and
+                    -capital<=dd<=0 and gap in (0,1)):return False
             if not n and (pnl or dd):return False
     return True
 
 
-def choose(days,base,others):
+def choose(days,base,others,capital=CAPITAL):
     """Paired comparisons on the same sessions. Penalize drawdown and inactivity."""
     winner=dict(profile=base[0],key=base[1],days=0,trades=0,edge=0,changed=False)
     best=0
@@ -89,21 +89,21 @@ def choose(days,base,others):
         better=sum(a[1]>b[1] and a[1]>0 for b,a in evidence)
         score=sum(a[1]-b[1]+.5*(a[2]-b[2]) for b,a in evidence)
         if (n>=MIN_TRADES and better>=MIN_DAYS and pnl>0 and
-                diff>=100*len(evidence) and score/max(1,len(evidence))>best):
+                diff*1000>=capital*len(evidence) and score/max(1,len(evidence))>best):
             best=score/len(evidence)
             winner=dict(profile=pair[0],key=pair[1],days=len(evidence),
                         trades=n,edge=diff,changed=True)
     return winner
 
 
-def plan(tables):
+def plan(tables,capital=CAPITAL):
     rules={}
     for key in lab.KEYS:
-        rules[key]=choose(tables,(0,key),[(i,key) for i in (1,2)])
+        rules[key]=choose(tables,(0,key),[(i,key) for i in (1,2)],capital)
     exits={}
     for k in 'ABC':
         i=rules[k+'1']['profile']
-        exits[k]=choose(tables,(i,k+'1'),[(i,k+str(j)) for j in range(2,6)])
+        exits[k]=choose(tables,(i,k+'1'),[(i,k+str(j)) for j in range(2,6)],capital)
     return rules,exits
 
 
@@ -112,7 +112,7 @@ def traits(row):
             int(row['issue']>0))
 
 
-def opening_examples(record,start):
+def opening_examples(record,start,capital=CAPITAL):
     pre=record.get('preopen') or {}
     if not 0<pre.get('stamp',0)<=pre.get('frozen',0)<start:return []
     seen=set()
@@ -125,7 +125,7 @@ def opening_examples(record,start):
         t,ask,u,bid=q
         if not all(type(x) in (int,float) and isfinite(x) for x in (t,ask,u,bid)):continue
         if not (start<=t<=start+5 and start+3600<=u<=start+3605 and
-                0<ask*1003<=CAPITAL*1000 and bid>0):continue
+                0<ask*1003<=capital*1000 and bid>0):continue
         samples.append((traits(r),max(-500,min(500,round((bid/ask-1)*10000-30)))))
     if len(samples)<2:return []
     avg=fmean(y for _,y in samples)
@@ -155,7 +155,8 @@ def rerank(rows,sessions):
 
 
 class Evolution:
-    def __init__(self,start,end,part):
+    def __init__(self,start,end,part,capital=CAPITAL):
+        self.capital=capital
         self.start,self.end,self.part=start,end,part
         self.rules,self.exits=plan([])
         self.used,self.skipped=[],[]
@@ -209,25 +210,25 @@ class Evolution:
                     raise ValueError('incomplete')
                 if self.part=='am':
                     try:
-                        examples=opening_examples(desk,end-expected)
+                        examples=opening_examples(desk,end-expected,self.capital)
                         if examples:
                             hsets.append(examples)
                             self.hdays.append(day)
                     except (TypeError,ValueError,KeyError,OverflowError,IndexError):pass
-                if not 0<data['ready']<=expected or not valid_table(data['bench']):
+                if not 0<data['ready']<=expected or not valid_table(data['bench'],self.capital):
                     raise ValueError('invalid')
                 self.tables.append(data['bench'])
                 self.used.append(day)
             except Exception:
                 self.skipped.append(day)
                 continue
-        self.rules,self.exits=plan(self.tables)
+        self.rules,self.exits=plan(self.tables,self.capital)
         self.frozen=now
         if d.trial and not d.trial.invalid and self.part=='am':
             snap=d.trial.snap
             if not snap['stamp']<=snap['frozen']<=now<self.start:return
             self.hrows=rerank(snap['rows'],hsets)[:snap['top']]
-            self.h=account('E',CAPITAL,self.end,False)
+            self.h=account('E',self.capital,self.end,False)
 
     def hstep(self,d,t,ranked):
         if not self.h:return
@@ -333,11 +334,11 @@ class Evolution:
         if self.dirty or stamp!=self.saved:
             self.traces=[{} for x in sources]
             self.signals=[{k:sum(k in r[3] for r in x.rows) for k in 'ABC'} for x in sources]
-            self.book=[lab.accounts(x.rows,SEED,trace=self.traces[i]) for i,x in enumerate(sources)]
+            self.book=[lab.accounts(x.rows,dict.fromkeys(lab.KEYS,self.capital),trace=self.traces[i]) for i,x in enumerate(sources)]
             self.saved=stamp
             self.dirty=False
             for x in self.labs:x.dirty=False
-        out['bench']=[compact(x) for x in self.book]
+        out['bench']=[compact(x,self.capital) for x in self.book]
         out['rules']=self.rules
         out['lastSales']={k:sales[-1] for k,r in self.rules.items()
                           if (sales:=self.traces[r['profile']].get(k))}

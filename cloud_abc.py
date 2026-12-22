@@ -10,6 +10,7 @@ import abc_budget
 import abc_radar
 import abc_momentum as momentum
 import abc_exit_lab as lab15
+import abc_capital
 from abc_perps import Perps
 import json
 import os
@@ -388,7 +389,7 @@ def publish(day,part,result,closed):
     raw_lab=result.pop('_lab15',None)
     if raw_lab is not None:
         try:
-            seed=lab15.seed_for(book,day,part,DAYS)
+            seed=lab15.seed_for(book,day,part,DAYS,result.get('fund'))
             result['lab15']=dict(part=part,accounts=lab15.accounts(raw_lab['rows'],seed),
                                  ticks=raw_lab['ticks'],valid=raw_lab['valid'],errors=raw_lab['errors'])
         except Exception as err:
@@ -635,6 +636,7 @@ async def session(day,part):
     if time.time()>=end: return
     # Stop waiting before the original subscription deadline even if a source is down.
     await asyncio.sleep(max(0,start-100-time.time()))
+    fund_task=asyncio.create_task(asyncio.to_thread(abc_capital.get,day,DAYS))
     early={}
     try:client=momentum.quote_client()
     except Exception:client=None
@@ -643,12 +645,15 @@ async def session(day,part):
         except asyncio.TimeoutError:client=None
         except Exception:pass
     await asyncio.sleep(max(0,start-15-time.time()))
+    fund=await fund_task
+    capital=fund['amount']
     e=Engine(start,end)
+    e.budget.fund=fund
     e.budget.part=part
     try:
         for attempt in range(3):
             try:
-                plan=await asyncio.to_thread(abc_radar.read_plan,time.time(),early)
+                plan=await asyncio.to_thread(abc_radar.read_plan,time.time(),early,capital)
                 if plan and plan.get('picks'):break
             except Exception:
                 if attempt==2:raise
@@ -656,7 +661,7 @@ async def session(day,part):
             await asyncio.sleep(1)
         selected={x['code']:(x['name'],x['sector']) for x in plan['picks'] if x['code'] not in NAMES}
         if len(selected)>abc_radar.LIMIT or not plan['picks']:raise ValueError("empty pool")
-        e.budget.radar=abc_radar.Radar(plan)
+        e.budget.radar=abc_radar.Radar(plan,capital)
         e.budget.expand(selected)
         if part=='pm':e.budget.radar.cash=e.budget.radar.base=None
         print("Budget watch",len(plan['picks']),"additional",len(selected),flush=True)
@@ -664,7 +669,7 @@ async def session(day,part):
         print("Screen unavailable; legacy watch",type(exc).__name__,flush=True)
         e.budget.expand(await asyncio.to_thread(abc_budget.discover,NAMES,SECTORS))
 
-    desk=e.budget.desk=momentum.Desk(start,end,part,{c:x[0] for c,x in e.budget.symbols.items()},e.budget.radar)
+    desk=e.budget.desk=momentum.Desk(start,end,part,{c:x[0] for c,x in e.budget.symbols.items()},e.budget.radar,capital)
     try:desk.refresh_events(datetime.now(KST),DAYS,early)
     except Exception:desk.errors+=1
     load_desk=asyncio.create_task(momentum.load_session(desk,day,DAYS))
@@ -682,7 +687,7 @@ async def session(day,part):
                 continue
             await asyncio.sleep(300)
             try:
-                plan=await asyncio.to_thread(abc_radar.read_plan,time.time())
+                plan=await asyncio.to_thread(abc_radar.read_plan,time.time(),None,capital)
                 if plan and plan['picks'] and plan['stamp']>e.budget.radar.plan['stamp']:
                     desk.reserve=[x for x in plan['picks'] if x['code'] not in desk.core]
                     e.budget.radar.update(plan)
@@ -709,16 +714,17 @@ async def session(day,part):
     async def restore_paper():
         while time.time()<end:
             try:
-                relay.alerts=await asyncio.to_thread(abc_budget.restore_alerts,day,part,DAYS,request,REPO,BRANCH)
+                relay.alerts=await asyncio.to_thread(abc_budget.restore_alerts,day,part,DAYS,request,REPO,BRANCH,fund)
                 print("Paper notifications ready",flush=True)
                 return
             except Exception as exc:
                 print("Paper notifications waiting for history",type(exc).__name__,flush=True)
                 await asyncio.sleep(20)
-    restore_task=asyncio.create_task(restore_paper()) if relay else None
+    restore_task=asyncio.create_task(restore_paper()) if relay and not fund.get('fallback') else None
 
     def snapshot():
         data=e.result()
+        data['fund']=fund
         data['_lab15']=e.lab.snapshot()
         if relay: data["relay"]=relay.config
         return data

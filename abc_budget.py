@@ -128,6 +128,7 @@ class Tape:
 
     def result(self,live=False):
         data=dict(end=self.end,symbols=dict(self.symbols),rows=copy.deepcopy(self.rows))
+        if getattr(self,'fund',None):data['fund']=self.fund
         if self.radar:
             data['fast']=self.radar.summary()
             if not live:data.update(self.radar.view(self.last or 0))
@@ -175,8 +176,9 @@ def paper_orders(data,kind,start):
 
 
 class PaperAlerts:
-    def __init__(self):
-        self.start=dict.fromkeys('ABC',100000)
+    def __init__(self,capital=100000):
+        self.capital=capital
+        self.start=dict.fromkeys('ABC',capital)
         self.seen=set()
         self.rev=-1
 
@@ -194,16 +196,18 @@ class PaperAlerts:
                 key=(k,order['entry'],order['code'],order['side'])
                 if key not in self.seen and 0<=now-order['at']<=5:
                     self.seen.add(key)
+                    order['capital']=self.capital
                     events.append(order)
         if not any(r[3] and r[3]>now or r[5][0] and r[5][0][0]>now for r in data['rows']):
             self.rev=tape.revision
         return sorted(events,key=lambda o:(o['at'],o['side']!='sell'))
 
 
-def restore_alerts(day,part,days,request,repo,branch):
-    alerts=PaperAlerts()
+def restore_alerts(day,part,days,request,repo,branch,fund=None):
+    alerts=PaperAlerts(fund['amount'] if fund else 100000)
     paused=False
     for d in days:
+        if fund and d<fund['since']:continue
         for half in ('am','pm'):
             if (d,half)==(day,part):
                 return alerts
@@ -222,6 +226,7 @@ def restore_alerts(day,part,days,request,repo,branch):
                     raise ValueError('unverified paper gap')
                 paused=False
             data=json.loads(base64.b64decode(old['content']))
+            if fund and data.get('fund')!=fund:raise ValueError('capital mismatch')
             if not data.get('closed'):
                 raise ValueError('unfinished paper history')
             alerts.carry(data)

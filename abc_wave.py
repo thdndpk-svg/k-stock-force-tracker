@@ -5,13 +5,13 @@ from math import ceil
 
 
 class Wave:
-    def __init__(self,start,end,part,target_bps=None):
+    def __init__(self,start,end,part,target_bps=None,capital=100000):
         if target_bps is not None and (type(target_bps) is not int or target_bps<=30):
             raise ValueError('target must exceed round-trip cost')
         self.target_bps=target_bps
         self.following=None
         self.start,self.end,self.part=start,end,part
-        self.base=self.cash=100000
+        self.base=self.cash=capital
         self.code=self.name=None
         self.detected=None
         self.position=self.mark=None

@@ -65,7 +65,7 @@ def select(candidates,fixed):
     return chosen+[r for r in candidates if r['code'] in fixed and not r['veto']],candidates
 
 
-def shortlist(market, flows, signals, news, fixed,idx=None):
+def shortlist(market, flows, signals, news, fixed,idx=None,capital=CAPITAL):
     candidates = []
     issues = {}
     for item in news:
@@ -76,7 +76,7 @@ def shortlist(market, flows, signals, news, fixed,idx=None):
         if not re.fullmatch('[0-9]{6}',code) or not name or name==code or EXCLUDE.search(name) or is_etf_like(name):
             continue
         price, value = int(float(r['close'] or 0)), int(float(r['trading_value'] or 0))
-        if not (price>0 and price*1003<=CAPITAL*1000 and value>0):continue
+        if not (price>0 and price*1003<=capital*1000 and value>0):continue
         sector = SECTOR.get(name,classify_stock(name)[0])
         change = float(r.get('change_rate') or 0)
         if not math.isfinite(change):continue
@@ -199,28 +199,34 @@ def build(payload,folder,now,with_events=False):
         print('Optional events unavailable',type(exc).__name__)
         archive,brief,idx={}, {}, None
     picks,pool=shortlist(market,flows,signals,news or [],NAMES,idx)
+    _,wide=shortlist(market,flows,signals,news or [],NAMES,idx,10_000_000_000)
+    broad=[x for x in wide if not x['veto']][:64]
     # Already screened quotes. Before opening, re-rank this reserve without new subscriptions.
     reserve=[x for x in pool if x not in picks and not x['veto']][:32]
     def leaders(direction):
         a=[(v['foreign'],market[c]['name']) for c,v in flows.items()
            if c in market and direction*v.get('foreign',0)>0]
         return sorted(a,reverse=direction>0)[:5]
-    return dict(stamp=int(now.timestamp()),topics=topics,archive=archive,brief=brief,reserve=reserve,total=len(market),movers=len(mover_codes),eligible=len(pool),picks=picks,
+    return dict(stamp=int(now.timestamp()),topics=topics,archive=archive,brief=brief,broad=broad,reserve=reserve,total=len(market),movers=len(mover_codes),eligible=len(pool),picks=picks,
                 excluded=[x for x in pool if x['veto']][:8],signals=signals,news=None if news is None else news[:8],
                 buy=leaders(1),sell=leaders(-1),sellReceived=sell)
 
 
-def read_plan(now,early=None):
+def read_plan(now,early=None,capital=CAPITAL):
     with urlopen('https://thdndpk-svg.github.io/k-stock-force-tracker/data.json',timeout=4) as f:
         plan=json.loads(f.read(16000000)).get('radar') or {}
     if not 0<=now-plan.get('stamp',0)<=4*86400:return {}
-    picks=plan.get('picks')
+    from cloud_abc import NAMES
+    candidates=(plan.get('picks') or [])+plan.get('reserve',[])+plan.pop('broad',[])
+    pool={r['code']:r for r in candidates if 0<r.get('price',0)*1003<=capital*1000}
+    picks,ranked=select(list(pool.values()),NAMES)
+    plan.update(picks=picks,reserve=[r for r in ranked if r not in picks][:64],eligible=len(pool))
     if not isinstance(picks,list) or not 1<=len(picks)<=32:return {}
     seen=set()
     for r in picks:
         if not re.fullmatch('[0-9]{6}',r['code']) or r['code'] in seen:return {}
         if not all(isinstance(r.get(k),str) for k in ('veto','name','sector')):return {}
-        if not math.isfinite(r['score']) or not 0<r['price']<=99700:return {}
+        if not math.isfinite(r['score']) or not 0<r['price']*1003<=capital*1000:return {}
         seen.add(r['code'])
     try:
         from cloud_abc import DAYS,NAMES
@@ -229,7 +235,7 @@ def read_plan(now,early=None):
         idx=events.index(archive)
         reserve=[r for r in plan.get('reserve',[]) if isinstance(r,dict)
                  and re.fullmatch('[0-9]{6}',str(r.get('code',''))) and isinstance(r.get('code'),str)
-                 and 0<r.get('price',0)<=99700 and isinstance(r.get('name'),str)]
+                 and 0<r.get('price',0)*1003<=capital*1000 and isinstance(r.get('name'),str)]
         rows={r['code']:weighted(r,idx) for r in picks+reserve}
         updated,pool=select(list(rows.values()),NAMES)
         brief=events.brief(archive,idx,{c:(r['name'],r['sector']) for c,r in rows.items()})
@@ -410,6 +416,8 @@ class Radar:
 
     def carry(self,record):
         if not record.get('closed'):return False
+        fund=record.get('fund',{})
+        if fund.get('fallback') or fund.get('amount',self.capital)!=self.capital:return False
         prev=record.get('fast')
         if prev is None:
             self.cash=self.base=self.capital

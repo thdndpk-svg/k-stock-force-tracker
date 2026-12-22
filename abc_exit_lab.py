@@ -161,11 +161,16 @@ def accounts(rows,seed,basis=None,trace=None):
     return result
 
 
-def seed_for(book,day,part,days):
+def seed_for(book,day,part,days,fund=None):
+    fund=fund or book.get(day,{}).get('parts',{}).get(part,{}).get('data',{}).get('fund')
+    if fund:
+        if fund.get('fallback'):return {}
+        if part=='am' and day==fund['since']:return dict.fromkeys(KEYS,fund['amount'])
     i=days.index(day)
     if part=='am' and i==0:return dict.fromkeys(KEYS,100000)
     d,slot=(day,'am') if part=='pm' else (days[i-1],'pm')
     prev=book.get(d,{}).get('parts',{}).get(slot,{})
+    if fund and prev.get('data',{}).get('fund')!=fund:return {}
     # Run 50968396862 started after noon. No AM session or PM accounts
     # existed. Resume only the next opening from the last settled cash.
     # Never create a 22nd ledger or infer trades for unobserved time.
