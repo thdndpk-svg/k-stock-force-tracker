@@ -11,6 +11,7 @@ import abc_events as events
 import abc_preopen
 from abc_wave import Wave
 from abc_engulf import Engulf
+import abc_breakout
 from abc_learning import Experiment
 from abc_evolve import Evolution
 from datetime import datetime
@@ -425,7 +426,16 @@ class Desk:
         self.learning=Experiment(Discovery(end,self.capital),Wave(start,end,part,capital=self.capital))
         self.evolution=Evolution(start,end,part,self.capital)
         self.kfund=None
+        self.breakout=None
         self.engulf=Engulf(self.capital,part,end)
+
+    def breakout_call(self,method,*args):
+        b=self.breakout
+        if b and not b.error:
+            try:return getattr(b,method)(*args)
+            except Exception:
+                b.error=True
+                b.state='L 자료 오류 · 정산 보류'
 
     def wave_call(self,method,*args):
         if self.wave.error:return
@@ -508,6 +518,7 @@ class Desk:
         self.wave.reset()
         self.learning.call('reset')
         self.evolution.call('reset')
+        self.breakout_call('reset')
         for ledger in self.engulf.minute.values():ledger.reset()
         self.discovery.mark=None
         self.discovery.weak=0
@@ -541,9 +552,11 @@ class Desk:
             if not (self.kfund or {}).get('fallback'):
                 self.engulf.tick(self,c,t,p,flow,q)
         except Exception:self.engulf.error=True
+        self.breakout_call('tick',self,c,t,p,v,flow,q)
 
     def sample(self,t,tape):
         self.kfund=getattr(tape,'fund',None)
+        self.breakout_call('sample',t)
         for ledger in self.engulf.minute.values():ledger.sample(t)
         if self.large:
             if self.large.plan['stamp']!=self.radar.plan['stamp']:self.large.update(self.radar.plan)
@@ -614,6 +627,8 @@ class Desk:
         except Exception:data['evolution']={'error':'snapshot'}
         try:data['engulf']=self.engulf.view(now,full)
         except Exception:data['engulf']={'error':True}
+        if self.breakout:
+            data['breakout']=self.breakout_call('view',self,now,full) or dict(error=True,part=self.part)
         if full:data['eventChanges']=self.timeline[-100:]
         if not self.radar and self.brief:data['brief']=self.brief
         if full and self.part=='am':
@@ -723,7 +738,9 @@ def previous(day):
 
 
 async def load_session(d,day,days):
-    await asyncio.gather(_load_base(d,day,days),d.learning.load(day,days,d,Account))
+    tasks=[_load_base(d,day,days),d.learning.load(day,days,d,Account)]
+    if d.breakout and d.kfund:tasks.append(abc_breakout.carry_later(d,day,days))
+    await asyncio.gather(*tasks)
 
 
 async def _load_base(d,day,days):
@@ -839,6 +856,9 @@ async def scan_market(d,client=None):
 async def scan_break(d,client,days):
     # Only use the existing read-only client's idle time, never parallel broker queries.
     until=time.time()+90
+    if d.breakout:
+        try:await abc_breakout.held_quotes(d,client,min(until,d.end-10))
+        except Exception:d.breakout.state='이월 종목 시세 대기'
     if d.engulf.daily and not d.engulf.error:
         try:await d.engulf.daily.idle(d,client,days,min(until,d.end-10))
         except Exception:

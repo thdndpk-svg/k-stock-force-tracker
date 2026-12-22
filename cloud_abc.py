@@ -11,6 +11,7 @@ import abc_radar
 import abc_momentum as momentum
 import abc_exit_lab as lab15
 import abc_capital
+import abc_breakout
 from abc_perps import Perps
 import json
 import os
@@ -634,13 +635,24 @@ async def monitor_mobile(e,day):
 async def session(day,part):
     start,end=window(day,part)
     if time.time()>=end: return
-    # Stop waiting before the original subscription deadline even if a source is down.
-    await asyncio.sleep(max(0,start-100-time.time()))
+    # Use otherwise idle pre-open time. Preserve the original feed start deadline.
+    await asyncio.sleep(max(0,start-(540 if part=='am' else 100)-time.time()))
     fund_task=asyncio.create_task(asyncio.to_thread(abc_capital.get,day,DAYS))
     early={}
     try:client=momentum.quote_client()
     except Exception:client=None
-    if time.time()<start-35:
+    breakout=None
+    if part=='am' and time.time()<start-160:
+        try:
+            fund=await asyncio.wait_for(asyncio.shield(fund_task),20)
+            breakout=abc_breakout.Breakout(start,end,part,fund['amount'])
+            await asyncio.wait_for(abc_breakout.prepare(breakout,client,day,DAYS,fund,NAMES),
+                                   max(.01,start-135-time.time()))
+        except Exception:
+            breakout=None
+            print('L pre-open incomplete; continue original feed',flush=True)
+    await asyncio.sleep(max(0,start-100-time.time()))
+    if time.time()<start-35 and not getattr(client,'access_denied',False):
         try:early=await asyncio.wait_for(momentum.news_batch(client,True,True),timeout=17)
         except asyncio.TimeoutError:client=None
         except Exception:pass
@@ -670,6 +682,10 @@ async def session(day,part):
         e.budget.expand(await asyncio.to_thread(abc_budget.discover,NAMES,SECTORS))
 
     desk=e.budget.desk=momentum.Desk(start,end,part,{c:x[0] for c,x in e.budget.symbols.items()},e.budget.radar,capital)
+    desk.kfund=fund
+    desk.breakout=breakout or abc_breakout.Breakout(start,end,part,capital)
+    desk.breakout.day=day
+    if fund.get('fallback'):desk.breakout.state='원금 확인 보류'
     try:desk.refresh_events(datetime.now(KST),DAYS,early)
     except Exception:desk.errors+=1
     load_desk=asyncio.create_task(momentum.load_session(desk,day,DAYS))
