@@ -10,6 +10,7 @@ from theme_engine import classify_stock
 import abc_events as events
 import abc_preopen
 from abc_wave import Wave
+from abc_learning import Experiment
 from datetime import datetime
 
 PRICE = 'H0STCNT0'
@@ -332,6 +333,13 @@ class Discovery(Account):
                 score=x['score'],ask=s.get('ask'),why=why))
         rows.sort(key=lambda r:(r['why']!='조건 충족',r['source']!='장전 H',
                                r['source']!='급등',-r['score'],r['code']))
+        if getattr(self,'learner',None) and not self.position and t+65<self.end:
+            eligible=[r['code'] for r in rows if r['why']=='조건 충족']
+            order=self.learner.order(d,t,'I',eligible)
+            for row in rows:
+                if row['code'] in eligible and row['code'] not in order:
+                    row['why']='과거 유사 조건 부진'
+            rows.sort(key=lambda r:order.index(r['code']) if r['code'] in order else len(order))
         self.candidates=rows
         if not self.position and t+65<self.end and (not rows or rows[0]['why']!='조건 충족'):
             reason=rows[0]['why'] if rows else '발굴 목록 대기'
@@ -411,6 +419,7 @@ class Desk:
         self.pick_risks=set()
         self.discovery=Discovery(end)
         self.wave=Wave(start,end,part)
+        self.learning=Experiment(Discovery(end),Wave(start,end,part))
 
     def wave_call(self,method,*args):
         if self.wave.error:return
@@ -488,6 +497,7 @@ class Desk:
     def reset(self):
         self.paper_call('reset')
         self.wave.reset()
+        self.learning.call('reset')
         self.discovery.mark=None
         self.discovery.weak=0
         if self.discovery.position and not self.discovery.position.get('qty'):
@@ -514,6 +524,7 @@ class Desk:
         self.paper_call('trade',c,t,p,flow,q)
         self.discovery_call('tick',c,t,p,flow,q)
         self.wave_call('tick',c,t,p,flow,q)
+        self.learning.call('tick',self,c,t,p,flow,q)
 
     def sample(self,t,tape):
         if self.large:
@@ -555,6 +566,7 @@ class Desk:
         self.pick_risks=risks
         self.discovery_call('scan',t)
         self.wave_call('sample',t)
+        self.learning.call('sample',self,t)
 
     def view(self,now,full=False):
         acc={k:account_data(a,now,full) for k,a in self.books.items()}
@@ -576,6 +588,8 @@ class Desk:
                 data['preopen'] = {'reason':'모의 비교 자료 오류'}
         data['wave']=self.wave.view(now,full)
         data['discovery']=dict(self.discovery.snapshot(now,full),part=self.part)
+        try:data['learning']=self.learning.view(full)
+        except Exception:data['learning']={'error':'snapshot'}
         if full:data['eventChanges']=self.timeline[-100:]
         if not self.radar and self.brief:data['brief']=self.brief
         if full and self.part=='am':
@@ -685,6 +699,10 @@ def previous(day):
 
 
 async def load_session(d,day,days):
+    await asyncio.gather(_load_base(d,day,days),d.learning.load(day,days))
+
+
+async def _load_base(d,day,days):
     if d.part=='am':
         if days.index(day):
             try:d.history=await asyncio.to_thread(previous,days[days.index(day)-1])

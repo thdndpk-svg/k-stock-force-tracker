@@ -86,6 +86,12 @@ class Wave:
                         candidates.append((rise,value,c,p,old[1]))
                 break
         if candidates:
+            if getattr(self,'learner',None):
+                choices=self.learner.order(d,t,'J',[x[2] for x in sorted(candidates,reverse=True)])
+                if not choices:
+                    self.wait='과거 유사 조건 부진 · 후보 보류'
+                    return
+                candidates=[x for x in candidates if x[2]==choices[0]]
             rise,value,c,p,base=max(candidates)
             self.following=dict(time=t,price=p,move=p-base,base=base)
             self.code,self.name=c,d.names[c]
@@ -142,6 +148,7 @@ class Wave:
         # Carry forward the measured swing as a fraction, not the old sale price.
         levels['bounce']=max(rows[0][1],ref['price']+levels['buffer'])
         levels['target']=self.goal(q[2],ref['move'],ref['base'],levels['buffer'])
+        if getattr(self,'learner',None) and not self.learner.allow_wave(d,self.code,t):return True
         mode='추세 재진입' if self.trades else '상승 지속'
         self.position=dict(code=self.code,name=self.name,signal=t,trigger=q[2],peak=p,
                            low=rows[0][1],period=self.period(),mode=mode,
@@ -227,6 +234,7 @@ class Wave:
         if q[2]*1003>(high-levels['buffer'])*1000:
             self.wait='직전 고점까지 여유 부족'
             return
+        if getattr(self,'learner',None) and not self.learner.allow_wave(d,self.code,t):return
         if self.last_low is not None:self.periods.append(low_at-self.last_low)
         self.last_low=low_at
         self.downs.append(down)
