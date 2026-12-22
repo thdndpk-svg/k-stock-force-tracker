@@ -11,10 +11,11 @@ on:
         options: [probe, session]
         default: probe
   schedule:
-    - cron: '33 23 20-23,27-29 12 *'
-    - cron: '33 23 3-7,10-14,17-19 1 *'
-    - cron: '13 0 21-24,28-30 12 *'
-    - cron: '13 0 4-8,11-15,18-20 1 *'
+    # 04:17 and 05:47 KST, previous UTC date. Serialized by abc20-krx.
+    - cron: '17 19 20-23,27-29 12 *'
+    - cron: '17 19 3-7,10-14,17-19 1 *'
+    - cron: '47 20 20-23,27-29 12 *'
+    - cron: '47 20 3-7,10-14,17-19 1 *'
 permissions:
   contents: read
 concurrency:
@@ -26,7 +27,7 @@ jobs:
   plan:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 125
     outputs:
       day: ${{ steps.date.outputs.day }}
     steps:
@@ -34,6 +35,19 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p 'test_cloud_abc*.py'
+      # Keep the morning runner within its limit even on an on-time launch.
+      - name: Hold early schedule until 05:50 KST
+        if: github.event_name == 'schedule'
+        run: |
+          python3 - <<'PYTHON'
+          import time
+          from datetime import datetime
+          from cloud_abc import DAYS, KST
+          now = datetime.now(KST)
+          if now.date().isoformat() in DAYS:
+              target = now.replace(hour=5, minute=50, second=0, microsecond=0)
+              time.sleep(max(0, (target - now).total_seconds()))
+          PYTHON
       - id: date
         run: python3 cloud_abc.py plan
       - if: (github.event_name == 'push' && github.event.before != 'a9b37f2d1ff46537a4cedd0538db1976fd565e7e') || inputs.mode == 'probe'
@@ -53,7 +67,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.day != '' && (github.event_name == 'schedule' || inputs.mode == 'session' || (github.event_name == 'push' && github.event.before == 'a9b37f2d1ff46537a4cedd0538db1976fd565e7e' && github.run_attempt == '1' && needs.plan.outputs.day == '2026-12-21'))
     runs-on: ubuntu-latest
-    timeout-minutes: 215
+    timeout-minutes: 345
     permissions:
       contents: write
     steps:
