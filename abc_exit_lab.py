@@ -123,7 +123,7 @@ class Lab:
         return dict(part=part,accounts=self.cached,ticks=self.total,valid=self.valid,errors=self.errors,marks=marks)
 
 
-def accounts(rows,seed,basis=None):
+def accounts(rows,seed,basis=None,trace=None):
     ordered=sorted(rows,key=lambda r:r[:3])
     result={}
     for key in KEYS:
@@ -148,6 +148,8 @@ def accounts(rows,seed,basis=None):
             free,p,reason,gap=exit_row
             profit=qty*(p*1000-unit)//1000
             cash+=profit
+            if trace is not None:
+                trace.setdefault(key,[]).append([signal,code,ts,unit,qty,free,p,profit,reason,gap])
             peak=max(peak,cash)
             dd=min(dd,cash/peak-1)
             n+=1

@@ -18,10 +18,14 @@ def session_end(day, part):
     return midnight+60*dict(am=675, pm=920)[part]
 
 
-def history(day, part):
-    end = session_end(day, part)
+def read_session(day, part):
     with urlopen(ROOT+'abc-budget-'+day+'-'+part+'.json',timeout=4) as f:
-        record = json.loads(f.read(4000000))
+        return json.loads(f.read(4000000))
+
+
+def history(day, part, record=None):
+    end = session_end(day, part)
+    if record is None:record=read_session(day,part)
     desk = record['desk']
     log = desk['learning']
     if (record.get('closed') is not True or record['end']!=end or
@@ -70,11 +74,21 @@ class Experiment:
         self.checked = self.correct = self.benchmark = 0
         self.quote_gap = False
 
-    async def load(self,day,days):
+    async def load(self,day,days,desk=None,account=None):
         prior = sorted({x for x in days if FIRST<=x<day})[-LOOKBACK:]
+        source={}
         async def get(x):
-            return await asyncio.wait_for(asyncio.to_thread(history,x,self.part),5)
+            if desk is None:
+                return await asyncio.wait_for(asyncio.to_thread(history,x,self.part),5)
+            record=await asyncio.wait_for(asyncio.to_thread(read_session,x,self.part),5)
+            source[x]=record
+            if not isinstance(record,dict):raise ValueError('invalid period')
+            return history(x,self.part,record)
         records = await asyncio.gather(*(get(x) for x in prior),return_exceptions=True)
+        if desk is not None:
+            import time
+            rows=[(x,session_end(x,self.part),source.get(x)) for x in prior]
+            desk.evolution.call('prepare',desk,rows,int(time.time()),account)
         if self.started:
             self.late = bool(prior)
             self.skipped = prior

@@ -11,6 +11,7 @@ import abc_events as events
 import abc_preopen
 from abc_wave import Wave
 from abc_learning import Experiment
+from abc_evolve import Evolution
 from datetime import datetime
 
 PRICE = 'H0STCNT0'
@@ -420,6 +421,7 @@ class Desk:
         self.discovery=Discovery(end)
         self.wave=Wave(start,end,part)
         self.learning=Experiment(Discovery(end),Wave(start,end,part))
+        self.evolution=Evolution(start,end,part)
 
     def wave_call(self,method,*args):
         if self.wave.error:return
@@ -474,6 +476,7 @@ class Desk:
                 a.cancel('위험 공시 확인')
         self.freeze_once(days)
         self.paper_call('risk',self.factor)
+        self.evolution.call('risk',self)
         summary={c:[x['points'],x['hold'],[r['key'] for r in x['reasons']]] for c,x in brief['hits'].items()}
         if not self.timeline or self.timeline[-1][1]!=summary:
             self.timeline.append([brief['checked'],summary])
@@ -498,6 +501,7 @@ class Desk:
         self.paper_call('reset')
         self.wave.reset()
         self.learning.call('reset')
+        self.evolution.call('reset')
         self.discovery.mark=None
         self.discovery.weak=0
         if self.discovery.position and not self.discovery.position.get('qty'):
@@ -525,6 +529,7 @@ class Desk:
         self.discovery_call('tick',c,t,p,flow,q)
         self.wave_call('tick',c,t,p,flow,q)
         self.learning.call('tick',self,c,t,p,flow,q)
+        self.evolution.call('tick',self,c,t,p,flow,q)
 
     def sample(self,t,tape):
         if self.large:
@@ -563,10 +568,12 @@ class Desk:
                 a.focus=None
 
         self.paper_call('step',t,ranked,self.state)
+        self.evolution.call('hstep',self,t,ranked)
         self.pick_risks=risks
         self.discovery_call('scan',t)
         self.wave_call('sample',t)
         self.learning.call('sample',self,t)
+        self.evolution.call('sample',self,t,tape)
 
     def view(self,now,full=False):
         acc={k:account_data(a,now,full) for k,a in self.books.items()}
@@ -590,6 +597,8 @@ class Desk:
         data['discovery']=dict(self.discovery.snapshot(now,full),part=self.part)
         try:data['learning']=self.learning.view(full)
         except Exception:data['learning']={'error':'snapshot'}
+        try:data['evolution']=self.evolution.view(now,full,account_data)
+        except Exception:data['evolution']={'error':'snapshot'}
         if full:data['eventChanges']=self.timeline[-100:]
         if not self.radar and self.brief:data['brief']=self.brief
         if full and self.part=='am':
@@ -699,7 +708,7 @@ def previous(day):
 
 
 async def load_session(d,day,days):
-    await asyncio.gather(_load_base(d,day,days),d.learning.load(day,days))
+    await asyncio.gather(_load_base(d,day,days),d.learning.load(day,days,d,Account))
 
 
 async def _load_base(d,day,days):
