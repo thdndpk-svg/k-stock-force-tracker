@@ -24,18 +24,21 @@ async def check():
         browser = await pw.chromium.launch(channel="chrome",headless=True)
         page = await browser.new_page(viewport=dict(width=390,height=844))
         now = int(time.time())
-        day = c.DAYS[0]
+        day = c.abc_capital.FIRST
+        capital = 100123
+        fund = dict(since=day, amount=capital)
         relay = stream.Relay(stream.endpoint(),day,list(c.NAMES))
         e = c.Engine(now-90,now+90)
-        e.lab.seed=c.lab15.seed_for({},day,"am",c.DAYS)
+        e.budget.fund=fund
+        e.lab.seed=c.lab15.seed_for({},day,"am",c.DAYS,fund)
         e.budget.signal(now-57,"005930","AC")
         e.budget.trade("005930",now-56,9000)
         # The channel is ephemeral. No alert sender or paper publisher is started.
         symbol="005930"
         plan=dict(stamp=now,total=1,movers=1,eligible=1,excluded=[],picks=[
             dict(code=symbol,name="테스트",price=10025,sector="반도체",score=75,veto="",change=1,value=100000000)])
-        radar=e.budget.radar=c.abc_radar.Radar(plan)
-        desk=e.budget.desk=c.momentum.Desk(now-306,e.end,"am",{symbol:"테스트"},radar)
+        radar=e.budget.radar=c.abc_radar.Radar(plan,capital)
+        desk=e.budget.desk=c.momentum.Desk(now-306,e.end,"am",{symbol:"테스트"},radar,capital)
         # Warm up the opening range locally before the first frame.
         for j in range(306):
             p=10000 if j<300 else 10020
@@ -44,14 +47,18 @@ async def check():
             desk.trade(symbol,t,p,v,(120,v//5,v*4//5,10000,20000),
                        (9990,9900,p+5,p-5,v*10000,v//4,2))
             desk.sample(t,e.budget)
-        assert desk.books["E100000"].position['signal']==now
+        assert desk.books[f"E{capital}"].position['signal']==now
         seen_buy=False
         seen_desk=False
         sent_at={}
-        book = c.book_update({},day,"am",dict(e.result(),relay=relay.config),False,now)
+        book = c.book_update({},day,"am",dict(e.result(),relay=relay.config,fund=fund),False,now)
         async def fixture(route):
             url = route.request.url
-            if "abc20.json" in url:
+            if url.endswith("/abc-push"):
+                assert route.request.post_data_json["op"]=="paperBudget"
+                await route.fulfill(json=dict(plans=[[day,capital]],next=day),
+                                    headers={"Access-Control-Allow-Origin":"*"})
+            elif "abc20.json" in url:
                 await route.fulfill(json=book,headers={"Access-Control-Allow-Origin":"*"})
             elif "data.json" in url:
                 await route.fulfill(json={"items":[]})
@@ -87,17 +94,23 @@ async def check():
                 seen_buy=True
             if not seen_desk and "-361" in await page.inner_text("#viewE"):
                 assert "9주" in await page.inner_text("#viewE")
-                await page.locator("#cashLarge").click(timeout=2000)
-                assert "497주" in await page.inner_text("#viewE")
-                assert "500만원" in await page.inner_text("#fastStamp")
+                assert await page.locator("#fundq").input_value()==str(capital)
+                assert "100,123원" in await page.inner_text("#fastStamp")
+                assert "11주" in trades
+                # Replay the same signals at a different principal. Never save a test setting.
+                await page.locator("#fundq").fill("50000")
+                await page.locator("#fundform button[type=submit]").click(timeout=2000)
+                assert "5주" in await page.inner_text("#budgetTrades")
+                assert "9주" in await page.inner_text("#viewE")
+                await page.locator("#fundq").fill(str(capital))
+                await page.locator("#fundform button[type=submit]").click(timeout=2000)
+                assert "11주" in await page.inner_text("#budgetTrades")
                 for key in "DFGE":
                     button=page.locator("#view"+key)
                     await button.click(timeout=2000)
                     assert await button.get_attribute("aria-pressed")=="true"
-                await page.locator("#cashSmall").click(timeout=2000)
-                assert "10만원" in await page.inner_text("#fastStamp")
                 seen_desk=True
-            if (seen_buy and seen_desk and "101,709원" in await page.inner_text("#deskDetail") and "매도 " in trades and "실현 +" in cards and "● 실시간" in await page.inner_text("#budgetState") and "실시간" in await page.inner_text("#modeq") and
+            if (seen_buy and seen_desk and "101,832원" in await page.inner_text("#deskDetail") and "매도 " in trades and "실현 +" in cards and "● 실시간" in await page.inner_text("#budgetState") and "실시간" in await page.inner_text("#modeq") and
                 "삼성전자" in await page.inner_text("#livealert") and
                 "수집기 수신" in await page.inner_text("#timelast") and
                 "+" in await page.inner_text("#legendq") and
@@ -108,10 +121,10 @@ async def check():
                 print("Paper exit visible within %.3fs of test broadcast" % (time.monotonic()-sent_at[e.budget.rows[0][5][0][0]]),flush=True)
                 print("PASS mobile chart, alert, paper entry, valuation, exit and 15 strategy cells through Supabase",flush=True)
                 assert seen_desk and "1,709원" in await page.inner_text("#viewE")
-                assert "101,709원" in await page.inner_text("#deskDetail")
+                assert "101,832원" in await page.inner_text("#deskDetail")
                 assert "목표 도달" in await page.inner_text("#deskDetail")
                 assert await page.locator("#paperCompare").evaluate("(e)=>e.scrollWidth<=e.clientWidth+1")
-                print("PASS mobile momentum budgets, four strategies, held quantity and net settlement",flush=True)
+                print("PASS unified capital and ABC preview, four strategies, held quantity and net settlement",flush=True)
                 await browser.close()
                 return
         raise RuntimeError("Mobile chart did not receive verified frames")
