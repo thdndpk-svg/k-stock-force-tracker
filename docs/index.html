@@ -1159,7 +1159,7 @@ function paintLab(){
   }
  }
  const ticks=parts.reduce((s,r)=>s+r.ticks,0),valid=parts.reduce((s,r)=>s+r.valid,0);
- $('labSource').textContent=(live?'● 실시간 '+tm(packet.sec):parts.length?'저장 '+tm(d.published):'수집 대기')+' · '+(all?'누적':'당일')+' · 수급 자료 '+(ticks?(valid*100/ticks).toFixed(1)+'%':'—')+(incomplete?' · 일부 누락':'');
+ $('labSource').textContent=(live?'● 실시간 '+tm(packet.sec):parts.length?'저장 '+tm(d.published):'수집 대기')+' · '+(all?'누적':'당일')+' · 수급 자료 '+(ticks?(valid*100/ticks).toFixed(1)+'%':'—')+(incomplete?' · 일부 누락':!all&&day==='2026-12-23'&&!book['2026-12-22']?.parts?.am?' · 12/22 공백, 12/21 정산금 기준':'');
  const holdingSummary=[],ranking=[],total=$('rankBasis').value==='total';
  for(const k of labKeys){
   const b=$('lab'+k),rows=parts.map(p=>p.accounts[k]);
@@ -1233,7 +1233,7 @@ function controls(id,list,active,fn){
 function health(){
  const d=current(),t=Date.now()/1000;
  $('kst').textContent=tm(t)+' KST';
- const state=!d?'첫 집계 대기 · 12월 21일 시작':d.closed?'집계 종료':t-d.today.last_tick>150?(freshQ()&&packet.day===$('qday').value?'실시간 수신 중 · 저장 집계 지연':'체결 지연 또는 중단'):'최근 집계 수신';
+ const state=!d?'첫 집계 대기 · 12월 21일 시작':d.closed?'집계 종료':!d.parts?.am&&d.parts?.pm?.closed?'오전 수집 누락 · 오후 기록만 있음':t-d.today.last_tick>150?(freshQ()&&packet.day===$('qday').value?'실시간 수신 중 · 저장 집계 지연':'체결 지연 또는 중단'):'최근 집계 수신';
  $('healthq').innerHTML='<b>● '+state+'</b>　'+(d?'체결 '+tm(d.today.last_tick)+' · 게시 '+tm(d.published)+' KST · 재연결 '+d.today.reconnects+'회':'9개 업종 · 18종목 · 모의 전용')+(err?' · '+err:'');
 }
 const wonQ=n=>Math.round(n).toLocaleString('ko-KR')+'원';
@@ -1300,6 +1300,13 @@ function runAccount(parts,k,m,from,capital=amount){
   if(holding)break;
  }
  return {cash,start,pnl:cash+(holding?.cost||0)-start,holding,blocked,busy,expired,wins,n,logs};
+}
+function resumedCash(day,all,capital,record,pm){
+ // Valid for the audited 100,000 won daily view only. Cumulative stays on hold.
+ return day>'2026-12-22'&&!all&&capital===100000&&!record?.parts?.am&&
+  record?.parts?.pm?.closed&&record.parts.pm.data?.last_tick===1797920399&&
+  pm?.closed&&!pm.stale&&pm.asof===1797920399&&pm.rows?.length===25&&
+  pm.rows.every(r=>r[3]&&Number.isSafeInteger(r[4])&&r[4]>capital*1000);
 }
 function budgetKeys(){
  const end=$('qday').value;
@@ -1398,7 +1405,7 @@ function paintPreopen(parts,day,live,m){
  const row=morning.find(x=>x.day===day), p=row?.desk?.preopen;
  const valid=x=>x?.desk?.preopen?.version===1&&!x.stale;
  if(!valid(row)){
-  box.textContent=day+' · '+(row?.stale?'갱신 대기':p?.reason||'장전 확정 기록 대기');
+  box.textContent=day+' · '+(row?.stale?'갱신 대기':p?.reason||(!book[day]?.parts?.am&&book[day]?.parts?.pm?.closed?'오전 수집 누락 · H 명단 및 매매 검증 불가':'장전 확정 기록 대기'));
   return;
  }
  const rows=p.rows,top=rows.slice(0,p.top), seen=top.filter(x=>x.seen).length;
@@ -1591,12 +1598,13 @@ function showBudget(){
  }).filter(Boolean);
  const streamed=!!livePaper&&parts.at(-1)===livePaper,live=streamed&&paperFresh();
  const day=$('qday').value,all=$('qscope').value==='all',m=+$('budgetHold').value,kind=$('budgetStrategy').value;
- const missing=parts.length!==keys.length||parts.some(x=>x.stale)||keys.some(key=>book[key.slice(0,10)].parts[key.slice(-2)].closed&&!budgetCache.get(key)?.closed)||Object.keys(book).some(d=>d<=day&&(!book[d].parts?.am||d<day&&!book[d].closed))||!!current()&&(!keys.length||current().ordinal>Object.keys(book).filter(k=>k<=day).length);
+ const resume=resumedCash(day,all,amount,book['2026-12-22'],budgetCache.get('2026-12-22-pm'));
+ const missing=parts.length!==keys.length||parts.some(x=>x.stale)||keys.some(key=>book[key.slice(0,10)].parts[key.slice(-2)].closed&&!budgetCache.get(key)?.closed)||Object.keys(book).some(d=>d<=day&&!(resume&&d==='2026-12-22')&&(!book[d].parts?.am||d<day&&!book[d].closed))||!!current()&&(!keys.length||current().ordinal>Object.keys(book).filter(k=>k<=day).length);
  const enabled=!!keys.length&&!missing;
  const source=live?'● 실시간 '+tm(livePaper.sec):streamed?'연결 대기 · 마지막 수신 '+tm(livePaper.sec):'저장 기록 기준';
  $('budgetState').style.color=live&&!missing?'#5ae6b7':'#ffc97e';
  const status=missing?'기록 일부 미수신 · 정산 보류':enabled?(all?'누적':'당일')+' · '+m+'분 보유 · '+source:'첫 체결 기록 대기';
- $('budgetState').textContent='전략별 '+wonQ(amount)+' · '+status;
+ $('budgetState').textContent='전략별 '+wonQ(amount)+' · '+status+(resume&&!missing?' · 12/22 오전 누락, 직전 정산금 이월':'');
  try{paintEvents(parts,day,live)}catch{$('eventTime').textContent='이슈 자료 확인 필요';$('eventHeadline').textContent=$('eventImpact').textContent=$('eventRows').textContent=''}
  try{paintPreopen(parts,day,live,m)}catch{$('preopenBox').textContent='장전 비교 자료 확인 필요'}
  try{paintDesk(parts,day,live)}catch{
@@ -1656,7 +1664,7 @@ function performance(){
  const day=$('qday').value,d=current(),t=d?.today,all=$('qscope').value==='all';
  const days=Object.keys(book).sort().filter(k=>k<=day&&(all||k===day)).map(k=>book[k].today);
  const prior=Object.keys(book).sort().filter(k=>k<day).map(k=>book[k].today);
- const gap=d&&(prior.length+1!==d.ordinal||prior.some(z=>!z.ready));
+ const gap=d&&(prior.length+1!==d.ordinal||prior.some(z=>!z.ready)||Object.keys(book).some(k=>k<=day&&(!book[k].parts?.am||k<day&&!book[k].closed)));
  $('fundlabel').textContent='A · B · C 각각 '+wonQ(capitalQ)+' · 보유 시간별 독립 비교';
  const vals=[['거래일',d?d.ordinal+' / 20':'0 / 20'],['당일 체결',t?t.received.toLocaleString():'—'],['분석 가능',t?Math.floor(t.ready/60)+'분':'—'],['당일 전략 신호',t?ks.reduce((s,k)=>s+t.metrics[k+'1'].total,0)+'건':'—'],['마지막 체결',tm(t?.last_tick)]];
  $('vital').innerHTML=vals.map(([a,b])=>'<div><small>'+a+'</small><b>'+b+'</b></div>').join('');
@@ -1679,7 +1687,7 @@ function performance(){
  const sumX=k=>xs.reduce((n,v)=>n+v[k],0),doneX=sumX('done');
  $(id).textContent=title+' · '+(all?'누적':'당일')+' '+minute+'분 · 동시 충족 '+sumX('total')+'건 · 정산 '+doneX+'건'+(doneX?' · 적중 '+rate(sumX('hits'),doneX)+' · 평균 순수익 '+pc(sumX('net')/doneX):'');
  }
- $('leadq').textContent=(all?'누적':'당일')+' · '+minute+'분 기준 · 왕복 비용 0.30% 적용'+' · 전액 재투자 환산'+(gap?' · 누락된 날 제외':d&&!d.closed?' · 장중 잠정':'');
+ $('leadq').textContent=(all?'누적':'당일')+' · '+minute+'분 기준 · 왕복 비용 0.30% 적용'+' · 전액 재투자 환산'+(gap?' · 일부 구간 누락, 수집분만 반영':d&&!d.closed?' · 장중 잠정':'');
  $('sectorlabel').textContent=minute+'분 · 적중 / 정산';
  $('hitq').innerHTML=[['업종',...ks],...names.map(n=>[n,...ks.map(k=>{
  let h=0,c=0;for(const date of days){const r=date.sectors?.[n]?.[k+minute];if(r){h+=r[0];c+=r[1]}}

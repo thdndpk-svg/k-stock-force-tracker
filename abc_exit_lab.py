@@ -164,6 +164,21 @@ def seed_for(book,day,part,days):
     if part=='am' and i==0:return dict.fromkeys(KEYS,100000)
     d,slot=(day,'am') if part=='pm' else (days[i-1],'pm')
     prev=book.get(d,{}).get('parts',{}).get(slot,{})
+    # Run 50968396862 started after noon. No AM session or PM accounts
+    # existed. Resume only the next opening from the last settled cash.
+    # Never create a 22nd ledger or infer trades for unobserved time.
+    if (part=='am' and day=='2026-12-23' and d=='2026-12-22'
+            and 'am' not in book.get(d,{}).get('parts',{})
+            and prev.get('closed') and prev['data'].get('received')==228090
+            and prev['data'].get('last_tick')==1797920399
+            and prev['data'].get('lab15',{}).get('accounts')=={}
+            and prev['data']['lab15'].get('errors')==0):
+        settled=book.get('2026-12-21',{})
+        if not settled.get('closed'):return {}
+        prev=settled.get('parts',{}).get('pm',{})
+        accounts=prev.get('data',{}).get('lab15',{}).get('accounts',{})
+        if set(accounts)!=set(KEYS) or any(a.get('held') or a.get('balance')!=100000
+                                          for a in accounts.values()):return {}
     if not prev.get('closed'):return {}
     prior=prev['data'].get('lab15',{})
     if prior.get('errors'):return {}

@@ -202,6 +202,7 @@ class PaperAlerts:
 
 def restore_alerts(day,part,days,request,repo,branch):
     alerts=PaperAlerts()
+    paused=False
     for d in days:
         for half in ('am','pm'):
             if (d,half)==(day,part):
@@ -209,7 +210,17 @@ def restore_alerts(day,part,days,request,repo,branch):
             path=f'/repos/{repo}/contents/abc-budget-{d}-{half}.json?ref={branch}'
             old=request('api.github.com',path,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN']},method='GET')
             if not old:
+                # Only the verified late start. Require the exact archived
+                # afternoon tape and settled cash before resuming next day.
+                if d=='2026-12-22' and half=='am' and day>d:
+                    paused=True
+                    continue
                 raise ValueError('missing paper history')
+            if paused:
+                if (old.get('sha')!='d779d14574dd3a14332dcf1d2025012d6278698a'
+                        or any(v!=100000 for v in alerts.start.values())):
+                    raise ValueError('unverified paper gap')
+                paused=False
             data=json.loads(base64.b64decode(old['content']))
             if not data.get('closed'):
                 raise ValueError('unfinished paper history')
