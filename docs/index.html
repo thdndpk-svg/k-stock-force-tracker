@@ -297,6 +297,15 @@ header{top:54px}
 @media(max-width:840px){#fastDesk .boardD,#fastDesk .newsD{grid-template-columns:minmax(0,1fr)}#fastDesk .panelD{padding:12px}#fastDesk .rowD{font-size:12px;gap:6px}#fastDesk .metaD{gap:5px}#fastDesk .valueD{font-size:24px}}
 </style>
 <div id="fastDesk">
+<section id="pickDesk" class="panelD primaryD" style="margin-bottom:14px;overflow-wrap:anywhere" aria-label="발굴 종목 자동 모의투자">
+ <div class="flex"><strong>I · 발굴 종목 자동 모의투자</strong><small id="pickTime">기록 확인 중</small></div>
+ <small>오전·오후 각각 10만원 · 한 번에 한 종목 · 실주문 없음</small>
+ <div id="pickBody"></div>
+ <details><summary>어떻게 매수하고 매도하나요?</summary>
+ <small>기존 계좌와 분리해 구간마다 10만원으로 검증합니다. 첫 1시간은 H 상위 후보를 우선하고, 다음으로 장중 급등 후보와 당일 발굴 후보를 각각 점수순으로 봅니다. 최근 2초 이내 체결과 호가 잔량이 있고 당일 상승률이 0% 초과 15% 미만, 거래량 가중 평균가 이상, 호가 차이 0.15% 이내일 때만 진입합니다. 위험 공시와 예산 초과 종목은 제외합니다.<br>
+ 신호 다음 초부터 5초 안에 조건이 유지되면 매도 1호가로 정수 주를 모의매수합니다. 매수 잔고에서 왕복 비용 0.30%를 한 번 반영합니다. 순손익 기준 목표 +1.6%, 손절 −0.8%, 고점 이탈, 매도 우위 또는 최대 10분에 매도를 결정하고 다음 초부터 잔량이 충분한 매수 1호가로 정산합니다. 미체결 시 손익을 확정하지 않습니다. 같은 종목은 새 선정 자료와 5분 대기가 필요합니다.</small></details>
+</section>
+
 <style>
 #eventsDesk{border:1px solid #2b465c;border-radius:13px;padding:13px 16px;background:linear-gradient(115deg,#102736,#0c1726 70%);margin-bottom:15px;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
 #eventsDesk .evtGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:9px 0}
@@ -1445,6 +1454,35 @@ function paintPreopen(parts,day,live,m){
    '<small>수신된 오전 마감 기록만 합산 · 미청산·전량 미수신 제외 · 거래 없는 날 포함</small>'+picks+
    '<p>H 최근 신호</p>'+(trades||'<small>'+escQ(p.topAccount.wait||'신호 대기')+'</small>');
 }
+function paintDiscovery(parts,day,live){
+ const rows=parts.filter(r=>r.day===day),last=rows.at(-1);
+ const panel=$('pickBody'),stamp=$('pickTime'),E=escQ;
+ const d=last?.desk,a=d?.discovery,t=d?.sec||last?.asof;
+ const active=live&&!last?.closed&&!last?.stale;
+ const mode=last?.stale?'갱신 지연':last?.closed?'구간 종료':active?'● 실시간':'저장 기록';
+ stamp.textContent=day&&a?day+' · '+(a.part==='pm'?'오후':'오전')+' · '+mode+' '+tm(t):day||'거래일 대기';
+ if(!a||a.error||!Number.isSafeInteger(a.cash)){
+   panel.textContent=a?.error?'모의계좌 오류 · 정산 보류':day&&day<='2026-12-22'?'도입 전 · 과거 거래는 소급하지 않습니다.':'모의계좌 자료 대기';
+   return;
+ }
+ const pos=a.position,held=!!pos?.qty;
+ const mark=held&&active&&a.mark&&t>=a.mark[0]&&t-a.mark[0]<=3?a.mark:null;
+ const pnl=held&&!mark?null:a.real+(mark?.[2]||0);
+ const color=n=>n>0?'upD':n<0?'downD':'';
+ const state=held?(last.closed?'미청산':pos.decision?'매도 대기':'보유 중'):pos?(last.closed?'미체결':'매수 대기'):last.closed?'구간 종료':E(a.wait);
+ const head=pos?E(pos.name)+(held?' '+Number(pos.qty)+'주':'')+' · '+state:state;
+ const detail=pos?E(pos.source)+' · 신호 '+tm(pos.signal)+(held?' · 매수 '+wonQ(pos.buy)+' · '+(mark?'평가 호가 '+wonQ(mark[1]):'평가 보류'):' · 기준 호가 '+wonQ(pos.trigger))+(pos.decision?' · '+E(pos.why):''):'발굴 '+a.total+'종목 · 조건 충족 '+a.eligible+'종목';
+ const list=(a.candidates||[]).slice(0,5).map(x=>'<div class="rowD"><div><b>'+E(x.name)+'</b><small>'+E(x.source)+' · '+Number(x.score)+'점</small></div><div>'+(x.ask?wonQ(x.ask):'—')+'</div><div>'+E(pos?.code===x.code?state:x.why)+'</div></div>').join('');
+ const logs=(a.trades||[]).slice(-5).reverse().map(x=>'<div class="rowD"><div>'+E(x.name)+'<small>'+tm(x.signal)+' · '+E(x.source)+'</small></div><div>'+(x.qty?Number(x.qty)+'주 × '+wonQ(x.buy)+'<small>매수 '+tm(x.entry)+'</small>':'신호')+'</div><div>'+(x.exit?'<b class="'+color(x.pnl)+'">'+profitQ(x.pnl)+'</b><small>'+tm(x.exit)+' · '+wonQ(x.sell)+'<br>'+E(x.reason)+'</small>':E(x.reason||state))+'</div></div>').join('');
+ const am=rows.find(r=>r.desk?.discovery?.part==='am');
+ const waits=Object.entries(a.waitSeconds||{}).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>E(k)+' '+Number(v).toLocaleString('ko-KR')+'초').join(' · ');
+ const prev=a.part==='pm'?'<small>오전 독립 계좌 · '+(am?.closed&&!am.stale&&!am.desk.discovery.error&&!am.desk.discovery.held?'실현 '+profitQ(am.desk.discovery.real)+' · 매도 '+am.desk.discovery.count+'건':'정산 미확인')+'</small>':'';
+ panel.innerHTML='<div class="boardD"><div><h3>'+head+'</h3><div class="valueD '+color(pnl)+'">'+(pnl===null?'평가 보류':profitQ(pnl)+' · '+pc(pnl/a.base))+'</div><small>'+detail+'</small>'+
+ '<div class="metaD"><div>현금<b>'+wonQ(a.cash)+'</b></div><div>실현<b>'+profitQ(a.real)+'</b></div><div>평가<b>'+(mark?profitQ(mark[2]):'—')+'</b></div></div>'+
+ (a.trace?.length>1?fastChart(a.trace,{},[]):'')+prev+'</div><div><h3>발굴 후보 · 매도 1호가 · 상태</h3>'+(list||'<small>후보 자료 대기</small>')+(waits?'<small>매수 대기 누적 · 1순위 후보 기준<br>'+waits+'</small>':'')+'</div></div>'+
+ '<div class="flex"><b>최근 모의매매</b><small>신호 '+a.signals+' · 매수 '+a.buys+' · 매도 '+a.count+'</small></div>'+logs;
+}
+
 function paintDesk(parts,day,live){
  const today=parts.filter(r=>r.day===day),r=today.at(-1),d=r?.desk,record=book[day],done=record?.closed;
  const stream=live&&!done&&!r?.closed,ts=d?.sec||r?.sec||r?.asof;
@@ -1607,6 +1645,7 @@ function showBudget(){
  $('budgetState').textContent='전략별 '+wonQ(amount)+' · '+status+(resume&&!missing?' · 12/22 오전 누락, 직전 정산금 이월':'');
  try{paintEvents(parts,day,live)}catch{$('eventTime').textContent='이슈 자료 확인 필요';$('eventHeadline').textContent=$('eventImpact').textContent=$('eventRows').textContent=''}
  try{paintPreopen(parts,day,live,m)}catch{$('preopenBox').textContent='장전 비교 자료 확인 필요'}
+ try{paintDiscovery(parts,day,live)}catch{$('pickBody').textContent='발굴 계좌 표시 보류'}
  try{paintDesk(parts,day,live)}catch{
   $('deskTime').textContent='전략별 자료 확인 필요';
   $('deskDetail').textContent='정산 보류';

@@ -275,6 +275,103 @@ def account_data(a,now,full):
                 signals=len(a.trades),buys=sum(bool(r.get('qty')) for r in a.trades),trades=a.trades if full else a.trades[-6:])
 
 
+class Discovery(Account):
+    """I: buy the best executable discovery on a later quote, isolated per session."""
+    def __init__(self,end):
+        super().__init__('I',100000,end,False)
+        self.sampled={}
+        self.wait_seconds={}
+        self.candidates=[]
+        self.error=None
+
+    def sources(self,d,t):
+        # Only a fresh intraday list or the current trading day's screen.
+        rows={}
+        if d.radar:
+            stamp=d.radar.plan.get('stamp',0)
+            if 0<stamp<=t and (stamp+32400)//86400==(t+32400)//86400:
+                rows.update({c:('발굴',stamp,x) for c,x in d.radar.pool.items()})
+        if d.refresh and 0<=t-d.refresh<=300:
+            for x in d.movers:
+                rows[x['code']]=('급등',d.refresh,x)
+        if d.part=='am' and t<d.start+3600 and d.trial and not d.trial.invalid:
+            snap=d.trial.snap
+            for x in snap['rows'][:snap['top']]:
+                rows[x['code']]=('장전 H',snap['frozen'],x)
+        return rows
+
+    def check(self,d,c,t,x,stamp,entry=False):
+        if c not in d.tapes:return '구독 대기'
+        if c in d.paused or (d.radar and c in d.radar.rejected):return '구독 확인 중'
+        item=d.radar.pool.get(c,{}) if d.radar else {}
+        if d.factor(c)['hold'] or d.names[c] in d.pick_risks or (x.get('context') or {}).get('hold'):
+            return '위험 공시 제외'
+        if item.get('veto') or x.get('veto'):return item.get('veto') or x['veto']
+        if not entry and (t<self.cool.get(c,0) or stamp<=self.sampled.get(c,-1)):
+            return '다음 발굴 대기'
+        tick=d.tapes[c].last
+        if not tick or not 0<=t-tick[0]<=2 or tick[0]<stamp:return '새 체결 대기'
+        _,p,_,flow,q=tick
+        if not q or not flow or not q[2]>q[3]>0 or min(flow[3:5])<=0 or q[0]<=0:
+            return '호가 대기'
+        if q[2]*1003>self.cash*1000:return '예산 초과'
+        if not 0<q[6]<15:return '상승률 범위 밖'
+        if p<q[0]:return '평균가 회복 대기'
+        if q[2]*10000>q[3]*10015:return '호가 차이 초과'
+        return '조건 충족'
+
+    def scan(self,d,t):
+        if not d.start<=t<self.end:return
+        rows=[]
+        sources=self.sources(d,t)
+        for c,(source,stamp,x) in sources.items():
+            why=self.check(d,c,t,x,stamp)
+            s=d.state.get(c,{})
+            rows.append(dict(code=c,name=x['name'],source=source,stamp=stamp,
+                score=x['score'],ask=s.get('ask'),why=why))
+        rows.sort(key=lambda r:(r['why']!='조건 충족',r['source']!='장전 H',
+                               r['source']!='급등',-r['score'],r['code']))
+        self.candidates=rows
+        if not self.position and t+65<self.end and (not rows or rows[0]['why']!='조건 충족'):
+            reason=rows[0]['why'] if rows else '발굴 목록 대기'
+            self.wait_seconds[reason]=self.wait_seconds.get(reason,0)+1
+        ranked=[]
+        for r in rows:
+            if r['why']!='조건 충족':break
+            c=r['code']
+            state=d.state[c]
+            avg=d.tapes[c].last[4][0]
+            ranked.append((c,r['name'],dict(ask=r['ask'],why={'I':r['why']},
+                line={'I':math.ceil(avg)-1},share=state.get('share'),
+                value=state.get('value'),vs=state['vs'])))
+        super().step(t,ranked,d.state)
+        a=self.position
+        if a and a['signal']==t and 'source' not in a:
+            c=a['code']
+            source,stamp,x=sources[c]
+            self.sampled[c]=stamp
+            a.update(source=source,stamp=stamp,score=x['score'])
+        if not a and not ranked and t+65<self.end:
+            self.wait='발굴 목록 대기' if not rows else '매수 가능 호가 대기'
+
+    def tick(self,d,c,t,p,flow,q):
+        a=self.position
+        if not a or a['code']!=c or t<=a['signal'] or t>=self.end:return
+        if not a.get('qty'):
+            row=self.sources(d,t).get(c)
+            if not row or a['source']!=row[0]:return self.cancel('후보 제외')
+            why=self.check(d,c,t,row[2],row[1],True)
+            if why!='조건 충족':return self.cancel(why)
+        super().trade(c,t,p,flow,q)
+        if a.get('exit'):self.cool[c]=t+300
+
+    def snapshot(self,now,full):
+        result=account_data(self,now,full)
+        return dict(result,error=self.error,total=len(self.candidates),waitSeconds=dict(self.wait_seconds),
+                    eligible=sum(r['why']=='조건 충족' for r in self.candidates),
+                    candidates=self.candidates if full else self.candidates[:5])
+
+
 class Desk:
     def __init__(self,start,end,part,names,radar):
         self.start,self.end,self.part=start,end,part
@@ -309,6 +406,17 @@ class Desk:
         self.paused=set()
         self.trial = None
         self.forecast = None
+        self.movers=[]
+        self.pick_risks=set()
+        self.discovery=Discovery(end)
+
+    def discovery_call(self,method,*args):
+        a=self.discovery
+        if a.error:return
+        try:getattr(a,method)(self,*args)
+        except Exception as exc:
+            a.error=type(exc).__name__
+            self.errors+=1
 
     def paper_call(self, method, *args):
         if self.trial and not self.trial.invalid:
@@ -370,6 +478,10 @@ class Desk:
 
     def reset(self):
         self.paper_call('reset')
+        self.discovery.mark=None
+        self.discovery.weak=0
+        if self.discovery.position and not self.discovery.position.get('qty'):
+            self.discovery.cancel('시세 재연결')
         self.pending.clear()
         self.paused.clear()
         self.failed.clear()
@@ -390,6 +502,7 @@ class Desk:
         if self.large and c in self.large.pool:self.large.tick(c,t,p,v,flow)
         for a in self.books.values():a.trade(c,t,p,flow,q)
         self.paper_call('trade',c,t,p,flow,q)
+        self.discovery_call('tick',c,t,p,flow,q)
 
     def sample(self,t,tape):
         if self.large:
@@ -428,6 +541,8 @@ class Desk:
                 a.focus=None
 
         self.paper_call('step',t,ranked,self.state)
+        self.pick_risks=risks
+        self.discovery_call('scan',t)
 
     def view(self,now,full=False):
         acc={k:account_data(a,now,full) for k,a in self.books.items()}
@@ -447,6 +562,7 @@ class Desk:
                     self.forecast or {'reason':'장전 확정 기록 없음'})
             except Exception:
                 data['preopen'] = {'reason':'모의 비교 자료 오류'}
+        data['discovery']=dict(self.discovery.snapshot(now,full),part=self.part)
         if full:data['eventChanges']=self.timeline[-100:]
         if not self.radar and self.brief:data['brief']=self.brief
         if full and self.part=='am':
@@ -463,6 +579,12 @@ class Desk:
         if kind in self.failed:return None
         old=self.channel[kind]
         if kind==PRICE:
+            held=self.discovery.position
+            if held and not self.discovery.error and held['code'] not in self.core:
+                if old==held['code']:return None
+                if not old and self.dynamic==held['code']:
+                    self.pending[kind]=(self.dynamic,True,t)
+                    return self.dynamic,'1'
             if old and (self.pinned(old) or t-self.since[kind]<240):return None
             if self.dynamic and self.pinned(self.dynamic):new=self.dynamic
             else:
@@ -635,6 +757,7 @@ async def scan_market(d,client=None):
                     if 0<r['change_rate']<15:market[r['code']]=r
             plan=d.radar.plan if d.radar else {}
             selected,_=shortlist(market,{},plan.get('signals',{}),plan.get('news') or [],d.core,d.event_index)
+            d.movers=selected
             d.ranking=[r for r in selected if r['code'] not in d.core]
             # Also consider newly admitted candidates from the regular mobile refresh.
             d.refresh=int(time.time())
