@@ -10,6 +10,7 @@ from theme_engine import classify_stock
 import abc_events as events
 import abc_preopen
 from abc_wave import Wave
+from abc_engulf import Engulf
 from abc_learning import Experiment
 from abc_evolve import Evolution
 from datetime import datetime
@@ -423,6 +424,8 @@ class Desk:
         self.wave=Wave(start,end,part,capital=self.capital)
         self.learning=Experiment(Discovery(end,self.capital),Wave(start,end,part,capital=self.capital))
         self.evolution=Evolution(start,end,part,self.capital)
+        self.kfund=None
+        self.engulf=Engulf(self.capital,part,end)
 
     def wave_call(self,method,*args):
         if self.wave.error:return
@@ -505,6 +508,7 @@ class Desk:
         self.wave.reset()
         self.learning.call('reset')
         self.evolution.call('reset')
+        for ledger in self.engulf.minute.values():ledger.reset()
         self.discovery.mark=None
         self.discovery.weak=0
         if self.discovery.position and not self.discovery.position.get('qty'):
@@ -533,8 +537,14 @@ class Desk:
         self.wave_call('tick',c,t,p,flow,q)
         self.learning.call('tick',self,c,t,p,flow,q)
         self.evolution.call('tick',self,c,t,p,flow,q)
+        try:
+            if not (self.kfund or {}).get('fallback'):
+                self.engulf.tick(self,c,t,p,flow,q)
+        except Exception:self.engulf.error=True
 
     def sample(self,t,tape):
+        self.kfund=getattr(tape,'fund',None)
+        for ledger in self.engulf.minute.values():ledger.sample(t)
         if self.large:
             if self.large.plan['stamp']!=self.radar.plan['stamp']:self.large.update(self.radar.plan)
             self.large.rejected=set(self.radar.rejected)
@@ -602,6 +612,8 @@ class Desk:
         except Exception:data['learning']={'error':'snapshot'}
         try:data['evolution']=self.evolution.view(now,full,account_data)
         except Exception:data['evolution']={'error':'snapshot'}
+        try:data['engulf']=self.engulf.view(now,full)
+        except Exception:data['engulf']={'error':True}
         if full:data['eventChanges']=self.timeline[-100:]
         if not self.radar and self.brief:data['brief']=self.brief
         if full and self.part=='am':
@@ -782,7 +794,7 @@ async def scan_market(d,client=None):
             cycle+=1
             if client is None or getattr(client,'access_denied',False) or getattr(client,'rank_blocked',False):
                 d.rank_status='순위 조회 보류'
-                await asyncio.sleep(90)
+                await scan_break(d,client,DAYS)
                 continue
             await asyncio.sleep(1.2)
             ceiling=min(999999999,d.capital*1000//1003)
@@ -794,7 +806,10 @@ async def scan_market(d,client=None):
             if raw.get('rt_cd')!='0':
                 d.rank_status='순위 조회 거절'
                 client.rank_blocked=True
-                await asyncio.sleep(90)
+                if d.engulf.daily:
+                    d.engulf.daily.disabled=True
+                    d.engulf.daily.state='시세 요청 거절 · 일봉 보류'
+                await scan_break(d,client,DAYS)
                 continue
             rows=market_rows_from_volume_rank(raw)
             market={r['code']:r for r in rows if 0<r['change_rate']<15}
@@ -818,4 +833,15 @@ async def scan_market(d,client=None):
             if exc.stage=='token':client.access_denied=True
         except Exception:
             d.rank_status='순위 갱신 지연'
-        await asyncio.sleep(90)
+        await scan_break(d,client,DAYS)
+
+
+async def scan_break(d,client,days):
+    # Only use the existing read-only client's idle time, never parallel broker queries.
+    until=time.time()+90
+    if d.engulf.daily and not d.engulf.error:
+        try:await d.engulf.daily.idle(d,client,days,min(until,d.end-10))
+        except Exception:
+            d.engulf.daily.disabled=True
+            d.engulf.daily.state='일봉 검사 중단 · 확인 필요'
+    await asyncio.sleep(max(0,until-time.time()))

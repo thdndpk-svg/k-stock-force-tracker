@@ -342,6 +342,32 @@ header{top:54px}
 #evoDesk .downD{color:#ff95a5}
 @media(max-width:520px){#evoDesk .compareE{grid-template-columns:1fr}#evoDesk .tileE{display:grid;grid-template-columns:1fr 1fr;gap:0 6px}#evoDesk .tileE strong{text-align:right;font-size:16px}#evoDesk .tileE small,#evoDesk .diffE{grid-column:1/-1}}
 </style>
+<style>
+#kDesk{margin-bottom:14px;line-height:1.55;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#kDesk small{font-size:12px;display:block;color:#abc2d8}
+#kDesk summary{cursor:pointer;color:#8edbd1}
+#kTabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:12px 0}
+#kTabs button{background:#0d1928;color:#f5faff;border:1px solid #30495f;border-radius:10px;white-space:normal;padding:10px;text-align:left;min-width:0;height:auto;line-height:1.6}
+#kTabs button[aria-pressed=true]{border-color:#62ebd2;background:#103933}
+#kTabs span{font-size:16px;display:block;font-weight:700}
+#kChart{padding:10px;background:#081421;border-radius:10px;min-width:0}
+#kChart svg{width:100%;display:block;max-height:230px}
+#kDesk .kSub{padding:10px 0;color:#9ec5df;font-size:12px}
+#kDesk select{padding:6px;border:1px solid #39556c;border-radius:8px;background:#132334;color:white}
+@media(max-width:720px){#kTabs{grid-template-columns:repeat(6,minmax(0,1fr))}#kTabs button{grid-column:span 2;padding:7px;font-size:12px}#kTabs button:nth-child(-n+2){grid-column:span 3}#kTabs span{font-size:14px}#kTabs small{font-size:11px}}
+</style>
+<section id="kDesk" class="panelD primaryD" aria-label="상승 장악형 모의검증">
+ <div class="flex"><h3>K · 상승 장악형</h3><select id="kPeriod" aria-label="분봉 검사 구간"><option value="">최근 구간</option><option value="am">오전</option><option value="pm">오후</option></select></div>
+ <small id="kTime">첫 기록 대기</small>
+ <div id="kTabs" aria-label="K 전략 선택"></div>
+ <div id="kContent"></div>
+ <details><summary>일봉과 분봉은 어떻게 다른가요?</summary>
+ <small>전 봉은 음봉, 다음 봉은 양봉이며 양봉 몸통이 음봉 몸통을 완전히 덮어야 합니다. 경계가 같은 경우도 포함합니다.</small>
+ <small>K1 · 오전 감시 종목과 상승 후보 등 최대 60종목에서 전 거래일 종가가 200일선 위인 장악형을 찾습니다. K2 · 여기에 전일 외국인·기관 합산 순매수와 직전 20봉 평균 초과 거래대금을 요구합니다. 전일 거래대금 순으로 한 종목을 고릅니다. 이후 종가가 신호 고가를 넘거나 200일선을 이탈하거나 보유 20봉에 도달하면 다음 거래일 오전에 매도를 시도합니다. 일봉 잔고와 보유분은 다음 오전에 이월합니다.</small>
+ <small>K3 · 오전과 오후, 1·3·5분을 각각 독립 검증합니다. 고정 구독 종목에서 봉 시작과 끝 5초 내 체결을 확인합니다. 다음 봉 첫 체결로 신호를 확정한 뒤 5초 내 후속 호가에서 진입합니다. 종가가 신호 고가를 넘거나 저가를 이탈하면 후속 호가에서 매도합니다. 최대 20봉 또는 구간 종료 15초 전부터 청산을 시도합니다. 200일선 필터는 적용하지 않습니다.</small>
+ <small>각 계좌는 확정 원금으로 한 종목씩 모의매매합니다. 매도 1호가 매수, 매수 1호가 매도, 잔량·정수 주수·왕복 0.30%를 반영합니다. 공시 위험이나 호가 차이 0.2% 초과 시 진입하지 않습니다. 손익은 실현 기준이며 보유분 평가는 별도입니다. 실제 주문은 없습니다.</small>
+ </details>
+</section>
 <section id="evoDesk" class="panelD primaryD" aria-label="ABC 학습 계좌 비교">
  <div class="flex"><strong>ABC · 전일 학습 성과</strong>
  <select id="evoPeriod" aria-label="학습 비교 구간"><option value="">최근 구간</option><option value="am">오전</option><option value="pm">오후</option></select></div>
@@ -1865,6 +1891,75 @@ function paintFast(parts,day,live,missing,capital=100000,previewCash=capital){
  (notices.join('')||'<br>'+(plan?.news?'수집된 당일 공시 없음':'공시 미수신'))+'<br><small>제외 · '+((plan?.excluded||[]).map(r=>E(r.name)+' '+E(r.veto)).join(' / ')||'표시할 기록 없음')+'</small></div>');
 }
 
+let kChoice='1';
+const kLabels={K1:'K1 · 일봉',K2:'K2 · 수급','1':'K3 · 1분','3':'K3 · 3분','5':'K3 · 5분'};
+const kKeys=['K1','K2','1','3','5'];
+for(const key of kKeys){
+ const b=document.createElement('button');
+ b.type='button';b.id='kTab'+key;b.textContent=kLabels[key];
+ b.onclick=()=>{kChoice=key;showBudget()};
+ $('kTabs').append(b);
+}
+$('kPeriod').onchange=()=>showBudget();
+function kCandles(bars,daily,ref){
+ if(!bars?.length)return '<small>실제 체결 자료를 기다립니다.</small>';
+ const hi=Math.max(...bars.map(r=>+r[2]),ref||0),lo=Math.min(...bars.map(r=>+r[3]));
+ const y=v=>14+128*(hi-v)/Math.max(1,hi-lo);
+ const step=273/bars.length,w=Math.min(16,step*.65);
+ const label=x=>daily?escQ(String(x).slice(4,6)+'/'+String(x).slice(6)):tm(+x).slice(0,5);
+ let svg='<svg viewBox="0 0 350 176" role="img" aria-label="관측 가격 캔들 차트" font-size="11" fill="#a6bdd5">';
+ for(const p of new Set([hi,Math.round((hi+lo)/2),lo])){
+  svg+='<path d="M4 '+y(p)+'h280" stroke="#263c51"/><text x="349" text-anchor="end" y="'+(y(p)+4)+'">'+p.toLocaleString('ko-KR')+'</text>';
+ }
+ bars.forEach(([t,o,h,l,c],i)=>{
+  const x=7+(i+.5)*step,color=c>=o?'#ff8b9c':'#78baff';
+  svg+='<path d="M'+x+' '+y(h)+'V'+y(l)+'" stroke="'+color+'"/><rect x="'+(x-w/2)+'" y="'+Math.min(y(o),y(c))+'" width="'+w+'" height="'+Math.max(1,Math.abs(y(o)-y(c)))+'" fill="'+color+'" opacity="'+(!daily&&i===bars.length-1?.58:1)+'"><title>'+label(t)+' · 시 '+Number(o)+' 고 '+Number(h)+' 저 '+Number(l)+' 종 '+Number(c)+'</title></rect>';
+ });
+ if(ref>=lo&&ref<=hi)svg+='<path d="M4 '+y(ref)+'h280" stroke="#ffd078" stroke-dasharray="4 3"/>';
+ return svg+'<text x="4" y="166">'+label(bars[0][0])+'</text><text x="282" y="166" text-anchor="end">'+label(bars.at(-1)[0])+'</text></svg>';
+}
+function paintEngulf(parts,day,live){
+ const E=escQ,period=$('kPeriod').value,today=parts.filter(r=>r.day===day);
+ const am=today.find(x=>x.desk?.engulf?.part==='am');
+ const cur=period?today.find(x=>x.desk?.engulf?.part===period):today.at(-1);
+ const K=cur?.desk?.engulf, daily=am?.desk?.engulf?.daily;
+ const isDay=kChoice.startsWith('K'),src=isDay?am:cur;
+ const valid=r=>r?.desk?.engulf?.version===1&&!r.desk.engulf.error&&!r.fund?.fallback&&!r.stale;
+ const status=src?.closed?'저장 완료':live&&src===today.at(-1)?'● 실시간':'저장 시점';
+ const money=v=>'<b class="'+(v>0?'upD':v<0?'downD':'')+'">'+profitQ(v)+'</b>';
+ const accounts={};
+ for(const key of kKeys){
+  const d=key.startsWith('K'),r=d?am:cur,a=accounts[key]=valid(r)?(d?daily?.accounts?.[key]:K.minute?.[key]):null;
+  const b=$('kTab'+key),cap=r?.desk?.engulf?.capital;
+  b.setAttribute('aria-pressed',String(kChoice===key));
+  const has=a&&(!d||daily.complete||a.held||a.n);
+  b.innerHTML=kLabels[key]+'<span>'+(has&&a.n?money(a.balance-cap):has&&a.held?'보유 중':has?'매도 없음':'—')+'</span><small>'+
+   (has?(a.n?pc((a.balance-cap)/cap)+' · ':'')+(a.held?E(a.held.name):'매도 '+Number(a.n)+'건'):d?E(daily?.state||'일봉 대기'):'구간 대기')+'</small>';
+ }
+ const a=accounts[kChoice], box=$('kContent'),cap=src?.desk?.engulf?.capital;
+ $('kTime').textContent=(day||'거래일 대기')+' · '+(isDay?'일봉 · 오전 이월 계좌':(K?.part==='pm'?'오후':'오전')+' 분봉 · 구간 독립')+
+  (src?' · '+status+' '+tm(src.desk?.sec||src.asof):'')+(cap?' · 각 '+wonQ(cap):'');
+ if(!a){box.textContent=src?.stale||src?.fund?.fallback||src?.desk?.engulf?.error?'자료 또는 원금 확인 필요 · 정산 보류':day&&day<'2026-12-23'?'K 적용 전 거래일':'선택 구간의 K 기록 대기';return}
+ const h=a.held,latest=a.sales.at(-1),r=isDay?(daily.rows.find(x=>x.code===(h||latest)?.code)||daily.rows.find(x=>x.pattern)||daily.rows[0]):a.focus;
+ const name=h||r||latest,mark=a.mark;
+ const scan=isDay?E(daily.state)+' · '+E(daily.asof||'전일')+' · 검사 '+Number(daily.scanned)+'/'+Number(daily.total)+' · 일봉 부족 '+Number(daily.missing)+' · 수급 미확인 '+Number(daily.flowMissing)+' · 호가 미확인 '+Number(daily.noQuote):
+  '완성 봉 쌍 '+Number(a.checked)+' · 장악형 '+Number(a.signals)+'건 · 봉 단절 '+Number(a.gaps);
+ const title=name?E(name.name)+' <small>'+E(name.code)+' · '+(h?'모의 보유':isDay?'일봉 검토':a.last?'최근 신호':'관찰 중')+'</small>':'후보 탐색 중';
+ const lines=isDay&&r?'종가 '+wonQ(r.close)+' · 200일선 '+wonQ(r.ma)+'<br>거래대금 '+(r.strong?'20봉 평균 초과':'평균 이하')+' · '+(r.flow?'외국인 '+Number(r.flow[0]).toLocaleString('ko-KR')+'주 / 기관 '+Number(r.flow[1]).toLocaleString('ko-KR')+'주':'수급 미확인'):
+  !isDay&&a.last?'신호 '+tm(a.last.signal)+' · 저가 '+wonQ(a.last.floor)+' · 고가 '+wonQ(a.last.high):'';
+ const trade=h?'매수 '+eventTimeText(h.buy)+' · '+wonQ(h.price)+' × '+Number(h.qty)+'주<br>'+
+  (mark?'평가 '+money(mark[2])+' · '+tm(mark[0]):'평가 호가 대기')+(src.closed&&!isDay?' · 미청산':''):'보유 없음';
+ const pending=isDay&&!daily.complete&&!h&&!a.n;
+ box.innerHTML='<div class="kSub">'+scan+'</div><div class="boardD"><div><h3>'+title+'</h3>'+
+ '<div class="reasonD">'+(pending?E(daily.state):E(a.reason))+' · 예산 초과 '+Number(a.blocked)+'건</div>'+
+ '<div>'+trade+'</div><small>'+lines+'</small><div class="metaD"><div><small>가용 현금</small><b>'+(pending?'—':wonQ(a.cash))+'</b></div>'+
+ '<div><small>실현 수익률</small><b>'+(a.n?pc((a.balance-cap)/cap):'—')+'</b></div><div><small>순이익 / 매도</small><b>'+(a.n?Number(a.wins)+' / '+Number(a.n):'—')+'</b></div></div></div>'+
+ '<div id="kChart"><small>'+(isDay?'확정 일봉':Number(kChoice)+'분봉 · 마지막 봉 형성 중')+(r?.high?' · 기준 고가 '+wonQ(r.high):'')+'</small>'+
+ kCandles(isDay?r?.bars:a.bars,isDay,r?.high)+'</div></div>'+
+ (isDay?daily.rows.filter(x=>x.pattern).slice(0,5).map(x=>'<div class="rowD"><div>'+E(x.name)+'<small>'+E(x.code)+'</small></div><div>'+wonQ(x.close)+'<small>고가 '+wonQ(x.high)+'</small></div><div>'+(!x.strong?'거래대금 미달':!x.flow?'수급 미확인':x.flow[0]+x.flow[1]>0?'K2 조건 충족':'순매수 미달')+'</div></div>').join(''):'')+
+ a.sales.slice(-3).reverse().map(x=>'<div class="rowD"><div>'+E(x.name)+' · '+Number(x.qty)+'주<small>'+E(x.why)+'</small></div><div>'+wonQ(x.price)+' → '+wonQ(x.exit)+'<small>'+eventTimeText(x.buy)+' → '+eventTimeText(x.sell)+'</small></div><div>'+money(x.pnl)+'<small>'+pc(x.pnl/x.cost)+'</small></div></div>').join('');
+}
+
 function showBudget(){
  const keys=budgetKeys(),parts=keys.map(x=>{
   const saved=budgetCache.get(x);
@@ -1886,6 +1981,7 @@ function showBudget(){
  $('budgetState').style.color=live&&!missing?'#5ae6b7':'#ffc97e';
  const status=fund?.fallback?'원금 조회 실패 · 정산 보류':partial?'오전 누락 · 오후만 재계산 · 정산 미확정':missing?'기록 일부 미수신 · 정산 보류':enabled?(all?'누적':'당일')+' · '+m+'분 보유 · '+source:'첫 체결 기록 대기';
  $('budgetState').textContent=(amount===deskCash&&since?'ABC · '+since+'부터':'ABC 미리보기')+' · 전략별 '+wonQ(amount)+' · '+status+(resume&&!missing?' · 12/22 오전 누락, 직전 정산금 이월':'');
+ try{paintEngulf(parts,day,live)}catch{$('kContent').textContent='장악형 기록 표시 보류';$('kTime').textContent='자료 확인 필요'}
  try{paintEvents(parts,day,live)}catch{$('eventTime').textContent='이슈 자료 확인 필요';$('eventHeadline').textContent=$('eventImpact').textContent=$('eventRows').textContent=''}
  try{paintPreopen(parts,day,live,m)}catch{$('preopenBox').textContent='장전 비교 자료 확인 필요'}
  try{paintEvolution(parts,day,live)}catch{$('evoTop').textContent='학습 계좌 비교 보류';$('evoRows').textContent=$('evoH').textContent='';$('evoDetail').hidden=true}
