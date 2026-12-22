@@ -312,7 +312,8 @@ header{top:54px}
  <details><summary>종목 선택과 반복 매매 기준</summary>
  <small>구간 내 계속 구독하는 종목 중 약 30초간 0.7% 이상 오르고 거래대금이 5천만원 이상인 매수 가능 종목을 찾습니다. 처음 조건을 통과한 시점에 상승률이 가장 큰 한 종목만 선택합니다. 공시 제한, 예산 초과, 호가 차이 0.2% 초과, 당일 등락률 0% 이하 또는 15% 이상은 매수하지 않습니다.<br>
  최근 30초의 체결가 변화폭 중앙값과 호가 차이 중 큰 값을 기준폭으로 씁니다. 왕복 비용과 호가 차이, 반등폭, 기준폭을 더한 만큼 고점에서 내려와야 눌림으로 봅니다. 저점에서 2초 이상 지나 호가 차이의 두 배와 기준폭 중 큰 값만큼 반등하면 진입을 검토합니다. 신호 다음 초부터 5초 안에 매도 1호가와 잔량을 확인해 한 번만 매수합니다.<br>
- 직전 고점까지 비용을 빼고도 기준폭 이상의 여유가 있어야 삽니다. 매수 후 체결가가 직전 고점을 회복하고 매수 1호가로 순이익이 나면 매도를 결정합니다. 저점보다 기준폭만큼 더 밀리면 손절합니다. 비용 회수 후 기준폭의 두 배 이상 오르면 최고 매수 호가에서 기준폭만큼 내릴 때 수익을 보호합니다. 구간 종료 15초 전부터는 청산을 시도합니다.<br>
+ 급등 포착이나 목표가 매도 후 30초 동안에는 눌림 없이도 진입할 수 있습니다. 새 체결 세 시점의 가격이 꺾이지 않고 상승하며 매수 체결 비중이 55% 이상인지 확인합니다. 다음 호가에서도 상승세와 매수 우위가 유지돼야 매수합니다.<br>
+ 눌림 진입은 직전 고점까지의 상승 여력, 상승 지속 진입은 포착 당시 상승폭, 추세 재진입은 직전 파동의 비율을 새 매수가에 적용합니다. 목표 이익폭은 최소 왕복 비용과 기준폭 두 배를 합한 값입니다. 매수 1호가가 목표가에 닿으면 하락을 기다리지 않고 매도를 결정합니다. 저점보다 기준폭만큼 더 밀리면 손절합니다. 비용 회수 후 기준폭의 두 배 이상 오르면 최고 매수 호가에서 기준폭만큼 내릴 때 수익을 보호합니다. 구간 종료 15초 전부터는 청산을 시도합니다.<br>
  매도 결정 다음 초 이후 잔량이 충분한 매수 1호가로 정산합니다. 왕복 비용 0.30%를 한 번 반영하며 체결 시점에 따라 손익이 달라집니다. 최근 세 번의 하락 시간 중앙값 절반으로 최소 하락 시간(3~15초)을, 저점 간격 중앙값으로 눌림 관찰 한도(30~180초)를 조절합니다. 두 번 연속 손실 또는 구간 실현손실 2% 이상이면 다음 진입을 중단합니다.</small>
  </details>
 </section>
@@ -1508,14 +1509,14 @@ function paintWave(parts,day,live){
  const head=a.code?E(a.name)+' · '+E(a.code):'급등주 탐색';
  const why=h?tm(h.time)+' 포착 · 30초 +'+Number(h.rise).toFixed(2)+'% · 거래대금 '+(h.value/1e8).toFixed(2)+'억':'상시 구독 '+Number(a.watched)+'종목 · 비교 가능 '+Number(a.ready)+'종목';
  const levels=p||a.levels;
- const desc=held?Number(p.qty)+'주 × '+wonQ(p.buy)+' · '+(p.decision?E(p.why):'매수가 대비 '+(mark?pc(mark[1]/p.buy-1):'평가 대기')):(p?'신호 '+tm(p.signal)+' · 기준 '+wonQ(p.trigger):'보유 없음');
+ const desc=held?E(p.mode||'눌림 반등')+' · '+Number(p.qty)+'주 × '+wonQ(p.buy)+' · '+(p.decision?E(p.why):'매수가 대비 '+(mark?pc(mark[1]/p.buy-1):'평가 대기'))+' · 목표 '+pc(p.target/p.buy-1):(p?'신호 '+tm(p.signal)+' · 기준 '+wonQ(p.trigger):'보유 없음');
  const cells=(label,v)=>'<div><small>'+label+'</small><b>'+v+'</b></div>';
- const list=(a.trades||[]).slice(-5).reverse().map(tr=>'<div class="rowD"><div>신호 '+tm(tr.signal)+'<small>하락 '+Number(tr.down)+'초 · 저점 '+wonQ(tr.low)+'</small></div><div>'+(tr.qty?Number(tr.qty)+'주 × '+wonQ(tr.buy)+'<small>매수 '+tm(tr.entry)+'</small>':'진입 전')+'</div><div>'+(tr.exit?'<b class="'+color(tr.pnl)+'">'+profitQ(tr.pnl)+' · '+pc(tr.pnl/tr.cost)+'</b><small>매도 '+tm(tr.exit)+' · '+wonQ(tr.sell)+'<br>'+E(tr.reason)+'</small>':E(tr.reason||mode))+'</div></div>').join('');
+ const list=(a.trades||[]).slice(-5).reverse().map(tr=>'<div class="rowD"><div>신호 '+tm(tr.signal)+'<small>'+E(tr.mode||'눌림 반등')+' · 목표 '+wonQ(tr.target)+'</small></div><div>'+(tr.qty?Number(tr.qty)+'주 × '+wonQ(tr.buy)+'<small>매수 '+tm(tr.entry)+'</small>':'진입 전')+'</div><div>'+(tr.exit?'<b class="'+color(tr.pnl)+'">'+profitQ(tr.pnl)+' · '+pc(tr.pnl/tr.cost)+'</b><small>매도 '+tm(tr.exit)+' · '+wonQ(tr.sell)+'<br>'+E(tr.reason)+'</small>':E(tr.reason||mode))+'</div></div>').join('');
  const am=periods.find(x=>x.desk?.wave?.part==='am'),prior=am?.desk?.wave;
  const morning=a.part==='pm'?'<small>오전 독립 계좌 · '+(am?.closed&&!am.stale&&!prior.error?E(prior.name||'미선정')+' · 매도 '+Number(prior.count)+'건 · 실현 '+profitQ(prior.real)+(prior.position?.qty?' · 미청산 있음':''):'기록 미확인')+'</small>':'';
  box.innerHTML='<div class="boardD"><div><h3>'+head+'</h3><small>'+why+'</small><div class="waveAction">'+mode+'</div>'+
  '<div class="valueD '+color(net)+'">'+(net===null?'평가 보류':profitQ(net)+' · '+pc(net/a.base))+'</div><small>'+desc+'</small>'+
- (levels?'<div class="metaD">'+cells(held&&p.floor>p.stop?'이익 보호선':'저점 이탈선',wonQ(levels.floor??levels.stop))+cells(held?'매수 1호가':'반등 확인가',held?(mark?wonQ(mark[1]):'—'):wonQ(levels.bounce))+cells('직전 고점',wonQ(levels.target))+'</div><small>기준폭 '+wonQ(levels.buffer)+' · 호가 차이 '+wonQ(levels.spread)+' · 가격 변동폭 '+wonQ(levels.noise)+'</small>':'')+
+ (levels?'<div class="metaD">'+cells(held&&p.floor>p.stop?'이익 보호선':'저점 이탈선',wonQ(levels.floor??levels.stop))+cells(held?'매수 1호가':'반등 확인가',held?(mark?wonQ(mark[1]):'—'):wonQ(levels.bounce))+cells(p?'목표 매도가':'직전 고점',wonQ(levels.target))+'</div><small>기준폭 '+wonQ(levels.buffer)+' · 호가 차이 '+wonQ(levels.spread)+' · 가격 변동폭 '+wonQ(levels.noise)+'</small>':'')+
  '<div class="metaD">'+cells('현금',wonQ(a.cash))+cells('실현',profitQ(a.real))+cells('평가',mark?profitQ(mark[2]):'—')+'</div>'+morning+
  '</div><div class="waveGraph">'+(last?waveGraph(a):'<small>종목이 정해지면 실제 체결가와 매수·매도 지점이 표시됩니다.</small>')+
  '<div class="metaD">'+cells('최근 체결',last?wonQ(last[1]):'—')+cells('저점 간격',a.period?Number(a.period)+'초':'관측 중')+cells('최소 하락',Number(a.minDown)+'초')+'</div></div></div>'+

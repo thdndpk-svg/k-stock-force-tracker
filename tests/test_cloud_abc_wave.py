@@ -19,13 +19,13 @@ class WaveTest(unittest.TestCase):
         self.a=self.d.wave
         self.i=-1
 
-    def tick(self,p,code=C,ask=None,change=2,qty=100,volume=1000,gap=1,other=False):
+    def tick(self,p,code=C,ask=None,change=2,qty=100,volume=1000,gap=1,other=False,weak=False):
         self.i+=gap
         t=1000+self.i
         v=(self.i+1)*volume
         def emit(c,px,offer):
             q=(9980,9900,offer,px-5,v*10000,200000,change)
-            flow=(110,v//3,v*2//3,100,qty)
+            flow=(110,v*2//3,v//3,100,qty) if weak else (110,v//3,v*2//3,100,qty)
             self.e.trade(c,t,px,v,t+.1,flow=flow,info=q)
         if other:emit(D,p+400,p+405)
         emit(code,p,ask or p+5)
@@ -48,8 +48,8 @@ class WaveTest(unittest.TestCase):
         qty=previous*1000//(10030*1003)
         self.assertEqual(self.a.position['qty'],qty)
         self.assertEqual(self.a.cash,previous-(qty*10030*1003+999)//1000)
-        self.tick(10240)
-        self.assertEqual(self.a.position['why'],'직전 고점 회복')
+        self.tick(10245)
+        self.assertEqual(self.a.position['why'],'목표가 도달')
         self.tick(10240,qty=1)
         self.assertTrue(self.a.position)
         self.tick(10240)
@@ -140,7 +140,7 @@ class WaveTest(unittest.TestCase):
         self.assertIsNone(self.a.position)
 
     def test_price_thresholds_costs_and_slippage(self):
-        for sign,just_inside,trigger,fill in [('직전 고점',10090,10095,10080),('눌림 저점',9995,9990,9975)]:
+        for sign,just_inside,trigger,fill in [('목표가',10095,10100,10080),('눌림 저점',9995,9990,9975)]:
             self.setUp()
             self.detect()
             self.dip()
@@ -192,3 +192,56 @@ class WaveTest(unittest.TestCase):
         self.assertGreater(noisy['bounce'],quiet['bounce'])
         self.assertLess(noisy['stop'],quiet['stop'])
         self.assertFalse(self.a.trades)
+
+    def test_continuation_without_dip(self):
+        self.detect()
+        for p in (10110,10120,10130):self.tick(p)
+        self.assertEqual(self.a.position['mode'],'상승 지속')
+        self.tick(10140)
+        first=self.a.position
+        self.assertEqual(first['buy'],10145)
+        self.assertEqual(first['target'],10247)
+        self.tick(10255)
+        self.assertEqual(first['why'],'목표가 도달')
+        self.tick(10265)
+        self.assertFalse(self.a.position)
+        for p in (10275,10285):self.tick(p)
+        self.assertFalse(self.a.position)
+        self.tick(10295)
+        self.assertEqual(self.a.position['mode'],'추세 재진입')
+        self.tick(10305)
+        second=self.a.position
+        self.assertEqual(second['buy'],10310)
+        self.assertEqual(second['target'],10414)
+        self.assertLess(first['exit'],second['signal'])
+        self.tick(10420)
+        self.tick(10430)
+        self.assertEqual(self.a.view(self.a.last,True)['count'],2)
+
+    def test_sellers_dominate_no_reentry(self):
+        self.detect()
+        self.cycle()
+        for p in (10250,10260,10270,10280,10290,10300):self.tick(p,weak=True)
+        self.assertFalse(self.a.position)
+        self.assertEqual(len(self.a.trades),1)
+
+    def test_example_rate_rebases_after_each_sale(self):
+        from abc_wave import Wave
+        self.d.wave=self.a=Wave(1000,3000,'pm',target_bps=300)
+        self.detect()
+        for p in (10110,10120,10130,10140):self.tick(p)
+        a=self.a.position
+        self.assertEqual(a['target'],10450)
+        self.tick(10450)
+        self.assertNotIn('decision',a)
+        self.tick(10455)
+        self.tick(10465)
+        for p in (10475,10485,10495,10505):self.tick(p)
+        b=self.a.position
+        self.assertEqual(b['mode'],'추세 재진입')
+        self.assertEqual(b['target'],10826)
+        self.assertEqual(b['buy'],10510)
+        self.tick(10835)
+        self.tick(10840)
+        self.assertEqual(len(self.a.trades),2)
+        self.assertTrue(all(x.get('reason')=='목표가 도달' for x in self.a.trades))

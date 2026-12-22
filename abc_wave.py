@@ -5,7 +5,11 @@ from math import ceil
 
 
 class Wave:
-    def __init__(self,start,end,part):
+    def __init__(self,start,end,part,target_bps=None):
+        if target_bps is not None and (type(target_bps) is not int or target_bps<=30):
+            raise ValueError('target must exceed round-trip cost')
+        self.target_bps=target_bps
+        self.following=None
         self.start,self.end,self.part=start,end,part
         self.base=self.cash=100000
         self.code=self.name=None
@@ -34,6 +38,7 @@ class Wave:
             self.cancel('시세 단절')
 
     def pattern_reset(self):
+        self.following=None
         self.levels=None
         self.peak=self.low=self.anchor=None
 
@@ -78,10 +83,11 @@ class Wave:
                     value=q[4]-old[4][4]
                     rise=p/old[1]-1
                     if value>=50000000 and p*1000>=old[1]*1007 and p>=q[0]>0:
-                        candidates.append((rise,value,c))
+                        candidates.append((rise,value,c,p,old[1]))
                 break
         if candidates:
-            rise,value,c=max(candidates)
+            rise,value,c,p,base=max(candidates)
+            self.following=dict(time=t,price=p,move=p-base,base=base)
             self.code,self.name=c,d.names[c]
             self.detected=dict(time=t,rise=round(rise*100,3),value=value)
 
@@ -107,6 +113,50 @@ class Wave:
         drop=(3*high+999)//1000+spread+rebound+buffer
         return dict(spread=spread,noise=noise,buffer=buffer,drop=drop,
                     bounce=low+rebound,target=high,stop=low-buffer)
+
+    def follow(self,d,t,row):
+        """Confirm fresh demand after detection or a completed profitable exit."""
+        ts,p,_,flow,q=row
+        ref=self.following
+        if not ref or ts<=ref['time']:return False
+        if ts-ref['time']>30 or p<ref['price']:
+            self.following=None
+            return False
+        if not self.peak or p>self.peak[1]:self.peak=self.low=[ts,p]
+        self.wait='매도 후 상승세 확인' if self.trades else '급등 후 상승세 확인'
+        rows=[x for x in d.tapes[self.code].hist if ref['time']<x[0]<=ts][-3:]
+        if len(rows)<3 or rows[-1][0]-rows[0][0]>4:return True
+        if not (rows[0][1]<=rows[1][1]<=p and p>rows[0][1]):return True
+        why=self.entry_guard(d,self.code,p,flow,q)
+        if why:
+            self.wait=why
+            return True
+        prior=rows[0][3]
+        if not prior or not p>=q[0]>0:return True
+        sell,buy=flow[1]-prior[1],flow[2]-prior[2]
+        if min(buy,sell)<0 or not buy+sell or 100*buy<55*(buy+sell):
+            self.wait='매수 체결 우위 대기'
+            return True
+        levels=self.thresholds(d,ts,p,rows[0][1])
+        if not levels or q[3]<ref['price']+levels['buffer']:return True
+        # Carry forward the measured swing as a fraction, not the old sale price.
+        levels['bounce']=max(rows[0][1],ref['price']+levels['buffer'])
+        levels['target']=self.goal(q[2],ref['move'],ref['base'],levels['buffer'])
+        mode='추세 재진입' if self.trades else '상승 지속'
+        self.position=dict(code=self.code,name=self.name,signal=t,trigger=q[2],peak=p,
+                           low=rows[0][1],period=self.period(),mode=mode,
+                           move=ref['move'],reference=ref['base'],origin=ref['time'],
+                           buyShare=round(100*buy/(buy+sell),1),**levels)
+        self.trades.append(self.position)
+        self.following=None
+        self.wait=mode+' · 매수 대기'
+        return True
+
+    def goal(self,ask,move,reference,buffer):
+        """Price target before fees. Optional fixed bps for isolated comparisons."""
+        if self.target_bps is not None:
+            return ask+(ask*self.target_bps+9999)//10000
+        return ask+max((ask*move+reference-1)//reference,(3*ask+999)//1000+2*buffer)
 
     def sample(self,d,t):
         if not self.start<=t<self.end:return
@@ -134,6 +184,7 @@ class Wave:
         self.last=ts
         if self.position:return
         self.levels=None
+        if self.follow(d,t,row):return
         if self.anchor is None:
             self.anchor=p
             if not self.trades:self.peak=[ts,p]
@@ -180,7 +231,9 @@ class Wave:
         self.last_low=low_at
         self.downs.append(down)
         self.position=dict(code=self.code,name=self.name,signal=t,trigger=q[2],peak=high,
-                           low=low,down=down,period=self.period(),**levels)
+                           low=low,down=down,period=self.period(),mode='눌림 반등',
+                           move=high-q[2],reference=q[2],**levels)
+        self.position['target']=self.goal(q[2],high-q[2],q[2],levels['buffer'])
         self.trades.append(self.position)
         self.wait='매수 대기'
 
@@ -192,9 +245,15 @@ class Wave:
             why=self.entry_guard(d,c,p,flow,q)
             if why:return self.cancel(why)
             ask=q[2]
-            if (p<a['bounce'] or ask*1003>(a['target']-a['buffer'])*1000
+            if 'origin' in a:
+                prev=[r for r in d.tapes[c].hist if a['origin']<r[0]<t]
+                if (not prev or t-prev[-1][0]>2 or p<a['peak'] or not prev[-1][3]
+                        or flow[2]-prev[-1][3][2]<=flow[1]-prev[-1][3][1]):
+                    return self.cancel('상승세 약화')
+            if (p<a['bounce'] or ('origin' not in a and ask*1003>(a['peak']-a['buffer'])*1000)
                     or ask>a['trigger']+a['buffer'] or ask-q[3]>a['buffer']):
                 return self.cancel('반등 또는 호가 이탈')
+            a['target']=self.goal(ask,a['move'],a['reference'],a['buffer'])
             qty=min(flow[3],self.cash*1000//(ask*1003))
             cost=(ask*1003*qty+999)//1000
             self.cash-=cost
@@ -212,8 +271,9 @@ class Wave:
                 self.losses=self.losses+1 if net<0 else 0
                 self.position=self.mark=None
                 self.pattern_reset()
-                # Allow another pullback in the same price range after a peak exit.
-                if a['why']=='직전 고점 회복' and net>0:
+                # A new signal needs post-sale ticks. Never re-buy on the exit tick.
+                if a['why']=='목표가 도달' and net>0:
+                    self.following=dict(time=t,price=max(p,bid,a['target']),move=a['move'],base=a['reference'])
                     self.anchor=p
                     self.peak=self.low=[t,p]
                 self.wait='새 상승 파동 대기'
@@ -224,7 +284,7 @@ class Wave:
             a['floor']=max(a['floor'],a['best']-a['buffer'])
         if bid<=a['stop']:why='눌림 저점 이탈'
         elif bid<=a['floor']:why='반등 고점 이탈'
-        elif p>=a['target'] and net>0:why='직전 고점 회복'
+        elif bid>=a['target'] and net>0:why='목표가 도달'
         elif t>=self.end-15:why='구간 종료'
         if why:
             a.update(decision=t,why=why,decisionBid=bid)
@@ -233,7 +293,7 @@ class Wave:
     def view(self,now,full):
         mark=self.mark if self.mark and 0<=now-self.mark[0]<=3 else None
         real=self.cash+(self.position or {}).get('cost',0)-self.base
-        return dict(part=self.part,code=self.code,name=self.name,detected=self.detected,
+        return dict(part=self.part,targetBps=self.target_bps,code=self.code,name=self.name,detected=self.detected,
                     watched=self.watched,ready=self.ready,base=self.base,cash=self.cash,
                     position=self.position,mark=mark,real=real,peak=self.peak,low=self.low,
                     period=self.period(),levels=self.levels,minDown=self.min_down(),wait=self.wait,error=self.error,
