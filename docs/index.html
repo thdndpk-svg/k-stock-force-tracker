@@ -1921,7 +1921,7 @@ function kCandles(bars,daily,ref){
 function paintEngulf(parts,day,live){
  const E=escQ,period=$('kPeriod').value,today=parts.filter(r=>r.day===day);
  const am=today.find(x=>x.desk?.engulf?.part==='am');
- const cur=period?today.find(x=>x.desk?.engulf?.part===period):today.at(-1);
+ const cur=period?today.find(x=>x.desk?.engulf?.part===period):today.findLast(x=>x.desk?.engulf?.part);
  const K=cur?.desk?.engulf, daily=am?.desk?.engulf?.daily;
  const isDay=kChoice.startsWith('K'),src=isDay?am:cur;
  const valid=r=>r?.desk?.engulf?.version===1&&!r.desk.engulf.error&&!r.fund?.fallback&&!r.stale;
@@ -1937,18 +1937,20 @@ function paintEngulf(parts,day,live){
    (has?(a.n?pc((a.balance-cap)/cap)+' · ':'')+(a.held?E(a.held.name):'매도 '+Number(a.n)+'건'):d?E(daily?.state||'일봉 대기'):'구간 대기')+'</small>';
  }
  const a=accounts[kChoice], box=$('kContent'),cap=src?.desk?.engulf?.capital;
- $('kTime').textContent=(day||'거래일 대기')+' · '+(isDay?'일봉 · 오전 이월 계좌':(K?.part==='pm'?'오후':'오전')+' 분봉 · 구간 독립')+
+ const segment=K?.part||period,preK=day&&day<'2026-12-23';
+ const interval=segment==='pm'?'오후':segment==='am'?'오전':'최근 구간';
+ $('kTime').textContent=preK?day+' · 12월 23일부터 K 검증 시작':(day||'거래일 대기')+' · '+(isDay?'일봉 · 오전 이월 계좌':interval+' 분봉 · 구간 독립')+
   (src?' · '+status+' '+tm(src.desk?.sec||src.asof):'')+(cap?' · 각 '+wonQ(cap):'');
  if(!a){box.textContent=src?.stale||src?.fund?.fallback||src?.desk?.engulf?.error?'자료 또는 원금 확인 필요 · 정산 보류':day&&day<'2026-12-23'?'K 적용 전 거래일':'선택 구간의 K 기록 대기';return}
  const h=a.held,latest=a.sales.at(-1),r=isDay?(daily.rows.find(x=>x.code===(h||latest)?.code)||daily.rows.find(x=>x.pattern)||daily.rows[0]):a.focus;
- const name=h||r||latest,mark=a.mark;
+ const name=h||r||latest,mark=live&&src===today.at(-1)?a.mark:null;
  const scan=isDay?E(daily.state)+' · '+E(daily.asof||'전일')+' · 검사 '+Number(daily.scanned)+'/'+Number(daily.total)+' · 일봉 부족 '+Number(daily.missing)+' · 수급 미확인 '+Number(daily.flowMissing)+' · 호가 미확인 '+Number(daily.noQuote):
   '완성 봉 쌍 '+Number(a.checked)+' · 장악형 '+Number(a.signals)+'건 · 봉 단절 '+Number(a.gaps);
- const title=name?E(name.name)+' <small>'+E(name.code)+' · '+(h?'모의 보유':isDay?'일봉 검토':a.last?'최근 신호':'관찰 중')+'</small>':'후보 탐색 중';
+ const title=name?E(name.name)+' <small>'+E(name.code)+' · '+(h?'모의 보유':isDay?'일봉 검토':a.last?'최근 신호':'관찰 중')+'</small>':isDay&&daily.complete?'일봉 검사 결과':src.closed?'구간 종료':'후보 탐색 중';
  const lines=isDay&&r?'종가 '+wonQ(r.close)+' · 200일선 '+wonQ(r.ma)+'<br>거래대금 '+(r.strong?'20봉 평균 초과':'평균 이하')+' · '+(r.flow?'외국인 '+Number(r.flow[0]).toLocaleString('ko-KR')+'주 / 기관 '+Number(r.flow[1]).toLocaleString('ko-KR')+'주':'수급 미확인'):
   !isDay&&a.last?'신호 '+tm(a.last.signal)+' · 저가 '+wonQ(a.last.floor)+' · 고가 '+wonQ(a.last.high):'';
  const trade=h?'매수 '+eventTimeText(h.buy)+' · '+wonQ(h.price)+' × '+Number(h.qty)+'주<br>'+
-  (mark?'평가 '+money(mark[2])+' · '+tm(mark[0]):'평가 호가 대기')+(src.closed&&!isDay?' · 미청산':''):'보유 없음';
+  (mark?'평가 '+money(mark[2])+' · '+tm(mark[0]):src.closed?'종료 기록 · 보유분 평가 제외':'평가 호가 대기')+(src.closed&&!isDay?' · 미청산':''):'보유 없음';
  const pending=isDay&&!daily.complete&&!h&&!a.n;
  box.innerHTML='<div class="kSub">'+scan+'</div><div class="boardD"><div><h3>'+title+'</h3>'+
  '<div class="reasonD">'+(pending?E(daily.state):E(a.reason))+' · 예산 초과 '+Number(a.blocked)+'건</div>'+
