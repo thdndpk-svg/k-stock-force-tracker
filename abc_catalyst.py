@@ -7,6 +7,7 @@ import re
 from urllib.request import urlopen
 
 import abc_events as events
+import abc_review as review
 import abc_overseas as overseas
 from abc_breakout import Paper
 
@@ -167,6 +168,7 @@ class Catalyst:
     def reset(self):
         self.confirm.clear()
         self.highs.clear()
+        review.gap(self.book.held)
         self.book.mark=None
         if self.book.pending:self.book.reject('시세 재연결')
         self.skipped+=len(self.watch)
@@ -195,11 +197,18 @@ class Catalyst:
                 group[2]+=net
                 del self.watch[c]
         h=a.held
+        if h and h['code']==c and t>h['buy'] and (not valid or flow[4]<h['qty']):
+            review.gap(h)
         if h and h['code']==c and t>h['buy'] and valid:
             bid=q[3]
             a.mark=[t,bid,h['qty']*bid-h['cost']]
+            if flow[4]>=h['qty']:review.observe(h.get('review'),t,a.mark[2])
             if h.get('decision'):
                 a.settle(t,bid,flow[4])
+                if a.held is None and h.get('review'):
+                    sale=a.events[-1]
+                    review.settle(h['review'],h['price'],bid,h['qty'],sale['pnl'])
+                    sale.update(review=dict(h['review']),proof=h['proof'])
                 return
             h['high']=max(h['high'],bid)
             if bid<=h['stop']:a.decide(t,'돌파 실패')
@@ -220,7 +229,7 @@ class Catalyst:
             return a.reject('돌파·호가 재확인 실패')
         be=(ask*1003+999)//1000
         risk=be-r['stop']
-        a.enter(dict(r,breakeven=be,netRisk=risk,target=be+2*risk),t,ask,flow[3])
+        a.enter(dict(r,review=dict(r.get('review') or {}),breakeven=be,netRisk=risk,target=be+2*risk),t,ask,flow[3])
         if a.held:a.events[-1].update(proof=r['proof'],target=a.held['target'],line=r['line'])
 
     def assess(self,d,c,t,row):
@@ -309,7 +318,7 @@ class Catalyst:
             r=rows[0]
             c=r['code']
             line=r['line']
-            a.pending=dict(r,signal=t,stop=max(1,int(line*.996)),regime=r['proof'][0]['src'],again=c in a.cool)
+            a.pending=dict(r,review=review.at_signal(d,c,t),signal=t,stop=max(1,int(line*.996)),regime=r['proof'][0]['src'],again=c in a.cool)
             self.signals.append(dict(a.pending))
             a.last=self.status='다음 호가 대기'
             self.confirm.pop(c,None)
@@ -328,4 +337,5 @@ class Catalyst:
                     seed=[r for r in s.get('seed',[]) if r['code'] not in d.names][:5],
                     focus=focus,bars=bars(tape.hist,self.highs.get(focus['code'],{})) if tape else [],
                     movers=self.movers if full else self.movers[:5],follow=self.follow,
+                    sales=[x for x in a.events if 'pnl' in x],
                     pending=len(self.watch),skipped=self.skipped)

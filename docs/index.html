@@ -392,9 +392,11 @@ header{top:54px}
  <div id="mBody"></div>
  <details><summary>관찰 종목별 진입 근거와 제외 이유</summary><div id="mList" class="mList"></div></details>
  <details><summary>모의 체결 내역 · 재료 유무별 60초 비교</summary><div id="mLog"></div></details>
+ <details><summary>진입·매도 복기 · 비용과 놓친 이익</summary><div id="mReview"></div>
+ <small>참고 자료 · <a href="https://www.youtube.com/watch?v=M1o0XqCaDiE&amp;t=353s" target="_blank" rel="noopener noreferrer">SMB 돌파 강의 5분 53초</a> · <a href="https://www.smbtraining.com/blog/how-to-day-trade" target="_blank" rel="noopener noreferrer">SMB Capital 돌파와 거래량</a> · <a href="https://www.quantconnect.com/research/18444/opening-range-breakout-for-stocks-in-play/" target="_blank" rel="noopener noreferrer">시초 5분 돌파 연구 재현</a> · <a href="https://help.tradestation.com/10_00/eng/tradestationhelp/subsystems/spr_topics/report/maximum_favorable_excursion__strategy_performance_report_.htm" target="_blank" rel="noopener noreferrer">TradeStation 보유 중 손익</a></small></details>
  <details><summary>무엇을 보고 사고파나요?</summary>
  <small>전 거래일 15시 30분부터 개장 전까지 발표와 수집이 확인된 계약·수주, 자사주 취득·소각, 시설투자 공시 또는 종목 코드 하나에 연결된 실적 개선·전망 상향 등의 제목을 봅니다. 미국 5개 개별주 중 상승 기준을 넘긴 종목에 국내 장중 수익과 초과수익이 모두 양수였던 검증 표본 5건 이상의 반응주도 포함합니다. 미국 기업 발표는 관련 반응주의 보조 근거입니다. 정정·위험 공시 등은 보류합니다. 제목 분류와 과거 동행은 상승 원인을 입증하지 않습니다.</small>
- <small>전일 대비 +1% 이상, +15% 미만이고 거래량 가중 평균가 위에서 30초간 +0.4~2%, 거래대금 3천만원 이상 및 직전 구간의 1.5배 이상, 10초 매수 체결 건수 비중 60% 이상, 체결강도 100 이상, 호가 차이 0.2% 이내를 확인합니다. 직전 60초 고점 돌파를 3초 유지하면 5초 안의 다음 매도 호가를 확인합니다. 돌파선에서 0.8% 넘게 올랐으면 취소합니다.</small>
+ <small>전일 대비 +1% 이상, +15% 미만이고 거래량 가중 평균가 위에서 30초간 +0.4~2%, 거래대금 3천만원 이상 및 직전 구간의 1.5배 이상, 10초 매수 체결량 비중 60% 이상, 체결강도 100 이상, 호가 차이 0.2% 이내를 확인합니다. 직전 60초 고점 돌파를 3초 유지하면 5초 안의 다음 매도 호가를 확인합니다. 돌파선에서 0.8% 넘게 올랐으면 취소합니다.</small>
  <small>오전·오후 각각 적용 원금으로 독립 모의검증합니다. 한 종목에 최대 20%, 손절선에서 예상 손실은 잔고의 0.5% 이내로 수량을 제한합니다. 1주도 초과하면 매수하지 않습니다. 구간당 6회 청산 또는 실현 손실 1%부터 신규 진입을 멈추며 같은 종목은 5분 뒤부터 다시 봅니다.</small>
  <small>손절선은 돌파선보다 0.4% 아래입니다. 왕복 0.30% 반영 손익분기점에서 손절선까지를 위험폭으로 잡고, 그 두 배만큼 더 오르면 익절을 시도합니다. 한 배 이상 오른 뒤 고점에서 한 배 이탈하거나 주의 공시·뉴스, 보유 10분, 구간 종료 20초 전에도 매도를 결정합니다. 다음 매수 호가에 잔량이 있어야 청산되므로 손실이 커질 수 있습니다. 실제 주문은 없습니다.</small>
  </details>
@@ -545,11 +547,12 @@ E·F·G의 청산 신호는 비용 포함 +1.6% 또는 −0.8%, +0.8% 도달 후
 </div>
 <div class="panelD">
 <div class="flex"><h3>포착 → 매수 → 매도</h3><small id="fastSum"></small></div>
+<details open><summary>D형 진입·매도 복기 · 비용과 놓친 이익</summary><div id="dReview"></div></details>
 <div id="fastTrades" class="clipD"></div>
 <details><summary>진입·매도 규칙과 비용</summary>
 <small>각 전략은 매일 ABC와 같은 시작금으로 시작합니다. 오전 잔액을 오후로 이월합니다. 동시 보유 1종목, 정수 주수, 왕복 비용 0.30%를 진입 시 확보합니다. ABC 15개 순위와 분리됩니다.<br>
 KIS 상승률·거래대금·수급 자료에서 가격과 업종 분산을 고려해 오전·오후에 감시 종목을 선정합니다. 외국인·기관 가집계 방향, 거래대금, 등락률, 업종 관련 해외 변동을 점수에 반영합니다. 일부 위험 공시와 등락폭 15% 이상은 제외합니다. 자료가 없는 요소는 중립 처리합니다.<br>
-최근 30초 상승률 0.10~2%, 추정 거래대금 3천만원 이상이면서 직전 30초 대비 1.2배 이상, 매수 체결 비중 55% 이상을 동시에 확인합니다. 복수 충족 시 선별 점수·상승폭·매수 비중·거래대금 합산 순입니다. 포착 다음 초부터 5초 이내 첫 체결, 기준가 대비 0.5% 초과 이탈은 취소합니다. 같은 종목 재진입은 5분 대기합니다.<br>
+최근 30초 상승률 0.10~2%, 추정 거래대금 3천만원 이상이면서 직전 30초 대비 1.2배 이상, 매수 체결량 비중 55% 이상을 동시에 확인합니다. 복수 충족 시 선별 점수·상승폭·매수 비중·거래대금 합산 순입니다. 포착 다음 초부터 5초 이내 첫 체결, 기준가 대비 0.5% 초과 이탈은 취소합니다. 같은 종목 재진입은 5분 대기합니다.<br>
 비용 포함 거래 수익률 +1% 또는 −0.8%, 매수가 위 고점에서 0.5% 하락, 보유 10초 뒤 매수 비중 42% 미만, 180초 경과 또는 구간 종료 15초 전 중 먼저 확인된 조건의 다음 초 이후 첫 체결로 정산합니다. 실제 체결 공백으로 청산이 늦어지거나 미청산될 수 있습니다. 호가 잔량과 슬리피지는 반영하지 않습니다.</small></details>
 </div>
 <div class="tapeD" id="fastMarkets"></div>
@@ -1898,6 +1901,7 @@ function paintFast(parts,day,live,missing,capital=100000,previewCash=capital){
  const totals=[trades.length,sold.length,sold.filter(x=>x.pnl>0).length,trades.filter(x=>x.qty).length];
  const ready=!missing&&Number.isFinite(fast?.cash)&&!!d?.parts?.am&&
    today.every((x,i)=>x.fast&&((!x.fund&&x.fast.base==null)||x.fast.base===(i?today[i-1].fast.cash:capital)));
+ try{put('dReview',tradeReview(sold,'D',!ready||!d?.closed||today.length!==2))}catch{put('dReview','복기 자료 확인 중')}
  const lead=items[0],leadState=scan[lead?.code]?.[0];
  const mode=!ready?(missing?'기록 확인 중':fast?'오전 정산 확인 중':day==='2026-12-21'?'이 날짜는 도입 전':'감시 준비'):h?(active.why?'매도 대기':'보유 중'):active?'매수 대기':d?.closed?'집계 종료':open?'종목 탐색':'저장된 상태';
  const hero=active||(open&&lead?lead:sold.at(-1)||lead);
@@ -1949,7 +1953,38 @@ function paintFast(parts,day,live,missing,capital=100000,previewCash=capital){
 }
 
 $('mPeriod').onchange=()=>showBudget();
+function tradeReview(rows,kind,partial=false){
+ const fmt=n=>Number(n).toLocaleString('ko-KR'),P=n=>'<b class="'+(n>0?'upD':n<0?'downD':'')+'">'+profitQ(n)+'</b>';
+ const all=rows.filter(r=>Number.isSafeInteger(r.pnl)&&r.qty>0&&(kind==='D'?r.sell>0&&r.buy>0:Number.isSafeInteger(r.review?.gross)));
+ if(!all.length)return '<small>청산된 모의 거래가 있으면 손익과 비용을 분리해 보여줍니다.</small>';
+ const sum=(a,fn)=>a.reduce((s,x)=>s+fn(x),0);
+ const gross=x=>kind==='D'?(x.sell-x.buy)*x.qty:x.review.gross;
+ const pre=sum(all,gross),net=sum(all,x=>x.pnl),before=all.filter(x=>gross(x)>0);
+ const netWins=before.filter(x=>x.pnl>0).length;
+ const usable=all.filter(r=>r.review?.samples>=2&&!r.review.gap&&Number.isSafeInteger(r.review.giveback));
+ const good=usable.filter(x=>x.review.hi>0),lost=good.filter(x=>x.pnl<=0);
+ const group=(title,set)=>'<div class="rowD"><div>'+title+'</div><div>'+set.length+'건'+(set.length?' · 순익 '+set.filter(x=>x.pnl>0).length+'건':'')+'</div><div>'+(set.length?P(sum(set,x=>x.pnl)):'—')+'</div></div>';
+ const pair=x=>Number.isFinite(x.review?.prev)&&Number.isFinite(x.review?.burst);
+ const both=x=>x.review.prev>1&&x.review.burst>1;
+ const ratio=v=>Number.isFinite(v)?v.toFixed(2)+'배':'미확인';
+ const list=all.slice(-8).reverse().map(x=>{
+  const r=x.review;
+  const label=r?.above5===true?'첫 5분 고가 위':r?.above5===false?'첫 5분 고가 이하':'첫 5분 비교 불가';
+  return '<div class="rowD"><div>'+escQ(x.name)+'<small>'+tm(kind==='D'?x.entry:x.buy)+' 매수<br>'+escQ(x.why||x.reason||'')+'</small></div><div><small>전일 동시각 '+ratio(r?.prev)+'<br>직전 10초 대비 '+ratio(r?.burst)+'<br>'+label+'</small></div><div>'+P(x.pnl)+'<small>'+(usable.includes(x)?'최고 '+profitQ(r.hi)+'<br>최저 '+profitQ(r.lo)+'<br>최고 대비 감소 '+wonQ(r.giveback):r?.gap?'시세 공백·잔량 부족':'경로 자료 부족')+'</small></div></div>';
+ }).join('');
+ return '<small>'+kind+' · '+(kind==='D'?'당일':'선택 구간')+' 청산 '+all.length+'건'+(partial||all.length!==rows.length?' · 수신분만 표시':'')+'</small>'+
+ '<div class="metaD"><div><small>비용 전 손익</small>'+P(pre)+'</div><div><small>모의 비용</small><b>'+wonQ(pre-net)+'</b></div><div><small>순손익</small>'+P(net)+'</div></div>'+
+ '<div class="reasonD">가격 상승 매도 '+before.length+'건 중 비용 후 순익 '+netWins+'건 · 비용으로 순익이 사라진 거래 '+(before.length-netWins)+'건</div>'+
+ '<small>거래 중 손익을 비교할 수 있는 '+usable.length+'건 중 '+good.length+'건은 한때 순이익이었고, 그중 '+lost.length+'건은 본전 또는 손실로 종료했습니다. 비교 제외 '+(all.length-usable.length)+'건.</small>'+
+ '<small>아래 두 비교는 각각 같은 청산 기록을 나눠 봅니다. 각 거래량이 비교 기준보다 많으면 증가로 표시합니다. 거래별 투자금이 다를 수 있습니다.</small>'+
+ group('두 거래량 모두 증가',all.filter(x=>pair(x)&&both(x)))+group('하나 이상 미증가',all.filter(x=>pair(x)&&!both(x)))+group('거래량 비교 불가',all.filter(x=>!pair(x)))+
+ group('첫 5분 고가 위',all.filter(x=>x.review?.above5===true))+group('첫 5분 고가 이하',all.filter(x=>x.review?.above5===false))+
+ '<small>첫 5분 비교 불가 '+all.filter(x=>typeof x.review?.above5!=='boolean').length+'건 · 개장 5분 전, 오후 또는 자료 부족</small>'+
+ '<div class="clipD">'+list+'</div>'+
+ '<small>최근 8건 · 신호 산출에 쓴 마지막 체결 10초 전의 누적 거래량을 전일 동시각과 비교합니다. 마지막 10초 거래량은 앞선 10초와 비교합니다. 전일 비교는 14일 평균과 다릅니다. 최고·최저는 '+(kind==='D'?'관측 체결가':'매수 1호가 잔량이 충분한 관측값')+' 기준 비용 후 손익입니다. 최고점에 팔 수 있었다는 의미는 아닙니다. 실현손익에 비용을 다시 차감하지 않습니다.</small>';
+}
 function paintCatalyst(parts,day,live){
+ $('mReview').innerHTML='';
  const E=escQ,period=$('mPeriod').value,today=parts.filter(x=>x.day===day);
  const src=period?today.findLast(x=>x.key===day+'-'+period||x.desk?.catalyst?.part===period):today.at(-1);
  const m=src?.desk?.catalyst,a=m?.account;
@@ -1963,6 +1998,7 @@ function paintCatalyst(parts,day,live){
    !m?'구간 기록 대기':m.error?'계산 오류 · 정산 보류':!m.frozen?'장전 확정 자료 없음 · 신규 매수 보류':'기록·원금 확인 필요';
   return;
  }
+ try{$('mReview').innerHTML=tradeReview(m.sales||[],'M',!src.closed)}catch{$('mReview').textContent='복기 자료 확인 중'}
  const f=m.focus,h=a.held,p=a.pending,real=a.balance-m.capital;
  const evidence=r=>(r?.proof||[]).map(x=>E(x.src)+' · '+E(x.label)+' · '+eventTimeText(x.ts)+(x.n?' · 검증 '+Number(x.n)+'건':'')).join('<br>')||'장전 근거 없음';
  const amountM=x=>'<b class="'+(x<0?'downD':x>0?'upD':'')+'">'+profitQ(x)+'</b>';
@@ -1980,7 +2016,7 @@ function paintCatalyst(parts,day,live){
   '<div class="reasonD">'+(f?evidence(f):'관찰 종목 중 장전 재료와 일치하는 종목을 기다립니다.')+
   '<br>'+(h?E(h.why||'매도 조건 감시')+' · '+Number(h.qty)+'주 · 매수 '+wonQ(h.price)+'<br>목표 '+wonQ(h.target)+' / 손절 '+wonQ(h.stop)+'<br>'+(mQuote?'평가손익 '+amountM(mark[2]):'평가 시세 미확인')+(src.closed?' · 미청산':''):
   p?'다음 매도 호가 확인 중':E(states?.why||m.state))+'</div>'+
-  (states&&money(states.move)?'<small>30초 '+pc(states.move/100)+' · 거래대금 '+wonQ(states.value)+' ('+Number(states.ratio)+'배)<br>매수 체결 '+Number(states.share)+'% · 체결강도 '+Number(states.strength)+' · 호가 차이 '+Number(states.spread)+'%</small>':'')+
+  (states&&money(states.move)?'<small>30초 '+pc(states.move/100)+' · 거래대금 '+wonQ(states.value)+' ('+Number(states.ratio)+'배)<br>매수 체결량 비중 '+Number(states.share)+'% · 체결강도 '+Number(states.strength)+' · 호가 차이 '+Number(states.spread)+'%</small>':'')+
   '<div class="metaD"><div><small>구간 실현</small>'+amountM(real)+'</div><div><small>실현 수익률</small><b>'+pc(real/m.capital)+'</b></div><div><small>가용 현금</small><b>'+wonQ(a.cash)+'</b></div></div>'+
   '<small>적용 원금 '+wonQ(m.capital)+' · 구간 독립 · 실제 주문 없음</small></div>'+
   '<div class="mChart">'+(f?'<small>'+E(f.name)+' · 관찰 구간 10초봉 · '+tm(states?.sec)+(states?.price?' · '+wonQ(states.price):'')+'</small>'+kCandles(m.bars,false,f.line||states?.line):'<small>종목이 일치하면 관찰한 가격을 표시합니다.</small>')+
@@ -2147,7 +2183,7 @@ function showBudget(){
  $('budgetState').style.color=live&&!missing?'#5ae6b7':'#ffc97e';
  const status=fund?.fallback?'원금 조회 실패 · 정산 보류':partial?'오전 누락 · 오후만 재계산 · 정산 미확정':missing?'기록 일부 미수신 · 정산 보류':enabled?(all?'누적':'당일')+' · '+m+'분 보유 · '+source:'첫 체결 기록 대기';
  $('budgetState').textContent=(amount===deskCash&&since?'ABC · '+since+'부터':'ABC 미리보기')+' · 전략별 '+wonQ(amount)+' · '+status+(resume&&!missing?' · 12/22 오전 누락, 직전 정산금 이월':'');
- try{paintCatalyst(parts,day,live)}catch{for(const id of ['mList','mLog','mBody'])$(id).textContent='';$('mTime').textContent='재료 매매 표시 보류'}
+ try{paintCatalyst(parts,day,live)}catch{for(const id of ['mList','mLog','mBody','mReview'])$(id).textContent='';$('mTime').textContent='재료 매매 표시 보류'}
  try{paintBreakout(parts,day,live)}catch{$('lContent').textContent='돌파매매 표시 보류';$('lTime').textContent='자료 확인 필요';$('lRanks').textContent='';for(const [k,v] of Object.entries(lLabels))$('lTab'+k).textContent=v}
  try{paintEngulf(parts,day,live)}catch{$('kContent').textContent='장악형 기록 표시 보류';$('kTime').textContent='자료 확인 필요'}
  try{paintEvents(parts,day,live)}catch{$('eventTime').textContent='이슈 자료 확인 필요';$('eventHeadline').textContent=$('eventImpact').textContent=$('eventRows').textContent=''}

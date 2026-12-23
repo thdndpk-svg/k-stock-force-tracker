@@ -8,6 +8,7 @@ from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 
 import abc_events as events
+import abc_review as review
 from theme_engine import classify_stock, is_etf_like, THEME_RULES
 
 LIMIT = 14
@@ -279,6 +280,7 @@ class Radar:
         self.rejected=set()
 
     def reset(self):
+        if self.active and self.active.get('qty'):review.gap(self.active)
         for h in self.hist.values():h.clear()
         self.last.clear()
         self.state.clear()
@@ -362,6 +364,7 @@ class Radar:
                          stamp=self.plan['stamp'],before=self.cash,trigger=self.state[c][5],
                          evidence=self.pool[c].get('context'),order=self.pool[c].get('order'),
                          checked=self.plan.get('brief',{}).get('checked'))
+        self.active['review']=review.at_signal(getattr(tape,'desk',None),c,now)
         self.trades.append(self.active)
         self.rev+=1
         self.cool[c]=now+300
@@ -397,10 +400,12 @@ class Radar:
             self.rev+=1
         net=a['qty']*(p*1000-a['buy']*1003)//1000
         self.mark=[t,p,net]
+        review.observe(a.get('review'),t,net)
         if a.get('decision'):
             if t>a['decision']:
                 self.cash+=a['cost']+net
                 a.update(exit=t,sell=p,pnl=net,balance=self.cash)
+                review.settle(a.get('review'),a['buy'],p,a['qty'],net)
                 self.trace.append([t,self.cash-self.capital])
                 self.next_signal=max(self.next_signal,t+15)
                 self.finish(a['why'])
@@ -412,7 +417,7 @@ class Radar:
         elif t>=min(a['entry']+180,self.end-15):self.exit_at(t,'시간 한도')
 
     def summary(self):
-        return dict(plan=self.plan,trades=[dict(r) for r in self.trades],base=self.base,cash=self.cash,
+        return dict(plan=self.plan,trades=[dict(r,review=dict(r['review'])) if r.get('review') else dict(r) for r in self.trades],base=self.base,cash=self.cash,
                     open=bool(self.active and self.active.get('qty')))
 
     def view(self,now):
