@@ -142,6 +142,12 @@ def publish(day,part,data,closed,request,repo,branch):
     auth={'Authorization':'Bearer '+os.environ['GH_TOKEN']}
     old=request('api.github.com',path+'?ref='+branch,headers=auth,method='GET')
     if old and json.loads(base64.b64decode(old['content'])).get('closed'):return
+    if closed and data.get('fast'):
+        try:
+            import abc_daily
+            data=abc_daily.close(day,part,data)
+        except Exception:
+            print('D comparison unavailable, preserving original fills', flush=True)
     raw=json.dumps(dict(data,closed=closed),ensure_ascii=False,separators=(',',':')).encode()
     body=dict(branch=branch,message=f'Paper fills {day} {part}',content=base64.b64encode(raw).decode())
     if old:body['sha']=old['sha']

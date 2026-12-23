@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 import abc_events as events
 import abc_review as review
+import abc_daily
 from theme_engine import classify_stock, is_etf_like, THEME_RULES
 
 LIMIT = 14
@@ -270,6 +271,7 @@ class Radar:
         self.cool={}
         self.next_signal=0
         self.trades=[]
+        self.daily=None
         self.cash=self.capital
         self.base=self.capital
         self.active=None
@@ -365,6 +367,7 @@ class Radar:
                          evidence=self.pool[c].get('context'),order=self.pool[c].get('order'),
                          checked=self.plan.get('brief',{}).get('checked'))
         self.active['review']=review.at_signal(getattr(tape,'desk',None),c,now)
+        abc_daily.decide(self.daily,self.active)
         self.trades.append(self.active)
         self.rev+=1
         self.cool[c]=now+300
@@ -417,7 +420,7 @@ class Radar:
         elif t>=min(a['entry']+180,self.end-15):self.exit_at(t,'시간 한도')
 
     def summary(self):
-        return dict(plan=self.plan,trades=[dict(r,review=dict(r['review'])) if r.get('review') else dict(r) for r in self.trades],base=self.base,cash=self.cash,
+        return dict(plan=self.plan,daily=abc_daily.snapshot(self.daily,self.trades),trades=[dict(r,review=dict(r['review'])) if r.get('review') else dict(r) for r in self.trades],base=self.base,cash=self.cash,
                     open=bool(self.active and self.active.get('qty')))
 
     def view(self,now):
@@ -434,5 +437,6 @@ class Radar:
             return False
         else:
             self.cash=self.base=prev['cash']
+            self.daily=abc_daily.carry(record,self.capital)
         self.rev+=1
         return True

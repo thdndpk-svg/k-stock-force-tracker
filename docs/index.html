@@ -547,6 +547,7 @@ E·F·G의 청산 신호는 비용 포함 +1.6% 또는 −0.8%, +0.8% 도달 후
 </div>
 <div class="panelD">
 <div class="flex"><h3>포착 → 매수 → 매도</h3><small id="fastSum"></small></div>
+<div id="dDaily" style="margin:12px 0"></div>
 <details open><summary>D형 진입·매도 복기 · 비용과 놓친 이익</summary><div id="dReview"></div></details>
 <div id="fastTrades" class="clipD"></div>
 <details><summary>진입·매도 규칙과 비용</summary>
@@ -1901,6 +1902,7 @@ function paintFast(parts,day,live,missing,capital=100000,previewCash=capital){
  const totals=[trades.length,sold.length,sold.filter(x=>x.pnl>0).length,trades.filter(x=>x.qty).length];
  const ready=!missing&&Number.isFinite(fast?.cash)&&!!d?.parts?.am&&
    today.every((x,i)=>x.fast&&((!x.fund&&x.fast.base==null)||x.fast.base===(i?today[i-1].fast.cash:capital)));
+ try{put('dDaily',dailyD(day,parts,ready,capital))}catch{put('dDaily','비교 자료 확인 중')}
  try{put('dReview',tradeReview(sold,'D',!ready||!d?.closed||today.length!==2))}catch{put('dReview','복기 자료 확인 중')}
  const lead=items[0],leadState=scan[lead?.code]?.[0];
  const mode=!ready?(missing?'기록 확인 중':fast?'오전 정산 확인 중':day==='2026-12-21'?'이 날짜는 도입 전':'감시 준비'):h?(active.why?'매도 대기':'보유 중'):active?'매수 대기':d?.closed?'집계 종료':open?'종목 탐색':'저장된 상태';
@@ -1953,6 +1955,31 @@ function paintFast(parts,day,live,missing,capital=100000,previewCash=capital){
 }
 
 $('mPeriod').onchange=()=>showBudget();
+function dailyD(day,parts,ready,capital){
+ const rows=parts.filter(x=>x.day===day),sessions=rows.map(x=>x.fast?.daily),a=sessions[0],z=sessions.at(-1);
+ if(!day||day<'2026-12-23')return '';
+ const rule=k=>({event:'이슈 연관',burst:'이슈 연관 + 최근 10초 거래량 증가',prev:'이슈 연관 + 전일 동시각 대비 거래량 증가'})[k];
+ const title='<div class="flex"><b>D형 · 전날 정한 조건 검증</b><small>독립 모의 비교</small></div>';
+ const hold=t=>title+'<div class="reasonD">'+t+'</div>';
+ if(day==='2026-12-23')return hold('기준 자료 수집일 · 12월 24일부터 이슈 연관 신호를 따로 비교합니다. 이전 거래는 변경하지 않습니다.');
+ if(!ready||!a||!z)return hold('기준 거래와 비교 자료 확인 중 · 집계 보류');
+ if(sessions.some(x=>x.error==='history'))return hold('직전 거래일 자료 또는 시작 시각 확인 필요 · 비교 보류');
+ if(sessions.some((x,i)=>!x||x.error||!x.result||x.version!=='D-paired-1'||x.day!==day||x.part!==(i?'pm':'am')||
+  x.amount!==capital||x.since!==rows[i].fund?.since||x.seed!==(i?a.result.cash:capital)||x.rule!==a.rule||x.frozen!==a.frozen)||
+   !Object.hasOwn({event:1,prev:1,burst:1},a.rule))return hold('구간 또는 잔고 연결 불완전 · 비교 보류');
+ const trades=rows.flatMap(x=>x.fast.trades).filter(x=>x.exit),sum=(list,fn)=>list.reduce((s,r)=>s+fn(r),0);
+ const fee=sum(trades,r=>(r.sell-r.buy)*r.qty-r.pnl),pnl=sum(trades,r=>r.pnl),trial=z.result.cash-capital;
+ const total=k=>sum(sessions,x=>x.result[k]),n=total('count'),delta=trial-pnl;
+ const closed=rows.length===2&&rows.every(x=>x.closed),held=!!z.result.held;
+ const unknown=total('unknown'),state=held?'보유 중 · 실현분만':!closed?'장중 · 실현분만':unknown?'자료 미확인 포함':!n?'비교형 청산 없음':'당일 마감';
+ const entry=(label,v,num,cost)=>'<div><small>'+label+' · '+num+'건</small><b class="'+(v<0?'downD':'upD')+'">'+(num?profitQ(v):'—')+'</b><small>'+(num?(100*v/capital).toFixed(2)+'% · 비용 '+wonQ(cost):'정산 거래 없음')+'</small></div>';
+ const next=closed&&Object.hasOwn({event:1,prev:1,burst:1},z.next)?'<div class="reasonD">다음 검증 후보 · '+rule(z.next)+'</div>':'';
+ return title+'<div class="reasonD">'+rule(a.rule)+' · '+state+'</div>'+
+  '<div class="metaD">'+entry('기존 D',pnl,trades.length,fee)+entry('비교형',trial,n,total('fees'))+
+  '<div><small>순손익 차이</small><b>'+(n&&!unknown&&!held?profitQ(delta):'보류')+'</b><small>비교형 순익 '+total('wins')+'건</small></div></div>'+
+  '<small>적용 전 자료 '+a.history.length+'일 · 누락 '+a.skipped.length+'일 · 조건 제외 '+total('skipped')+'건 · 자료 미확인 '+unknown+'건 · 예산 초과 '+total('blocked')+'건</small>'+next+
+  '<details><summary>조건을 정하는 방법</summary><small>신호 전에 확인한 공시·뉴스·업종 연관 점수가 양수인 경우를 비교합니다. 호재를 보장하지 않습니다. 기존 D의 매수·매도 시점과 단가를 공유하고 각 잔고로 정수 주수를 계산합니다. 제외한 시간에 다른 종목을 편입하지 않습니다. 비용 0.30% 포함, 원금은 매일 새로 시작합니다.<br>최근 5거래일 중 원금과 수집 기록이 일치하는 자료만 사용합니다. 거래량 증가와 미증가가 각각 20건 이상이며 증가 쪽 평균 순수익률이 양수, 미증가 쪽이 음수이고 2일 이상 과반의 날에 증가 쪽이 앞설 때만 거래량 조건을 추가합니다. 자료가 없는 건은 학습에서 제외합니다. 비교 결과는 기존 전략에 자동 반영되지 않습니다.</small></details>';
+}
 function tradeReview(rows,kind,partial=false){
  const fmt=n=>Number(n).toLocaleString('ko-KR'),P=n=>'<b class="'+(n>0?'upD':n<0?'downD':'')+'">'+profitQ(n)+'</b>';
  const all=rows.filter(r=>Number.isSafeInteger(r.pnl)&&r.qty>0&&(kind==='D'?r.sell>0&&r.buy>0:Number.isSafeInteger(r.review?.gross)));

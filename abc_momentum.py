@@ -13,6 +13,7 @@ from abc_wave import Wave
 from abc_engulf import Engulf
 import abc_breakout
 from abc_learning import Experiment
+import abc_daily
 from abc_evolve import Evolution
 from datetime import datetime
 
@@ -762,7 +763,7 @@ def previous(day):
 
 
 async def load_session(d,day,days):
-    tasks=[_load_base(d,day,days),d.learning.load(day,days,d,Account)]
+    tasks=[_load_base(d,day,days),d.learning.load(day,days,d,Account),abc_daily.prepare(d,day,days)]
     if d.breakout and d.kfund:tasks.append(abc_breakout.carry_later(d,day,days))
     await asyncio.gather(*tasks)
 
