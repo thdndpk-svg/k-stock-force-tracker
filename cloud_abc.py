@@ -12,6 +12,7 @@ import abc_momentum as momentum
 import abc_exit_lab as lab15
 import abc_capital
 import abc_breakout
+import abc_catalyst
 from abc_perps import Perps
 import json
 import os
@@ -652,6 +653,9 @@ async def session(day,part):
             breakout=None
             print('L pre-open incomplete; continue original feed',flush=True)
     await asyncio.sleep(max(0,start-100-time.time()))
+    # Start the public read in parallel. Never hold up the exchange stream for M.
+    previous=abc_catalyst.events.prior(datetime.fromtimestamp(start,KST),DAYS)
+    m_task=asyncio.create_task(asyncio.to_thread(abc_catalyst.reaction,day,previous)) if part=='am' else None
     if time.time()<start-35 and not getattr(client,'access_denied',False):
         try:early=await asyncio.wait_for(momentum.news_batch(client,True,True),timeout=17)
         except asyncio.TimeoutError:client=None
@@ -662,6 +666,7 @@ async def session(day,part):
     e=Engine(start,end)
     e.budget.fund=fund
     e.budget.part=part
+    plan={}
     try:
         for attempt in range(3):
             try:
@@ -688,6 +693,15 @@ async def session(day,part):
     if fund.get('fallback'):desk.breakout.state='원금 확인 보류'
     try:desk.refresh_events(datetime.now(KST),DAYS,early)
     except Exception:desk.errors+=1
+    try:
+        opening=window(day,'am')[0]
+        desk.catalyst=abc_catalyst.Catalyst(day,part,opening,end,capital)
+        if part=='am':
+            us=m_task.result() if m_task.done() else None
+            desk.catalyst.screen=abc_catalyst.freeze(day,previous,opening,int(time.time()),desk.archive,us)
+            if desk.catalyst.screen and plan:desk.catalyst.seed(plan.get('_watchNames',{}))
+    except Exception:
+        if desk.catalyst:desk.catalyst.error=True
     load_desk=asyncio.create_task(momentum.load_session(desk,day,DAYS))
     scan_desk=asyncio.create_task(momentum.scan_market(desk,client))
     async def update_radar():

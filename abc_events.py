@@ -84,6 +84,17 @@ def clean(s):
     return ' '.join(unescape(re.sub('<[^>]*>',' ',s)).split())
 
 
+# M uses a directionally explicit headline category, never the general issue score.
+CATALYST = (
+    ('전망 상향',r'(?:목표주가|목표가|실적전망|이익전망|가이던스)(?:치|을|를)?(?:[0-9.,%원만]+)?(?:으로|로)?상향(?!할|예상|전망|기대|가능)'),
+    ('실적 개선',r'흑자전환|영업이익.{0,18}(?:증가|급증|사상최대)|어닝서프라이즈'),
+    ('계약·수주',r'(?:공급|판매)계약체결|수주(?:성공|확정|계약체결)|(?:억|조)원(?:규모)?(?:의)?.{0,12}수주'),
+    ('자사주',r'(?:자사주|자기주식)(?:취득|매입|소각)결정'),
+    ('미국 실적·전망',r'raises(?:its)?(?:guidance|outlook)|beat(?:s)?(?:estimates|expectations)|record(?:quarterly)?revenue'),
+)
+UNCERTAIN=re.compile('가능성|부인|미확정|협의중|검토중|추진|기대|예상|하향|무산|오보|정정|불발|루머|풍문|미체결|실패|아니|[?？]|cuts?guidance|lower(?:s|ed)outlook',re.I)
+
+
 def event(src,title,ts,**fields):
     title=clean(title)[:260]
     if not title:return None
@@ -98,7 +109,13 @@ def event(src,title,ts,**fields):
     if src in CHIPS and '반도체' not in sectors:sectors.append('반도체')
     if src=='연준':tags=['금리·정책']
     if not document and src not in US and re.search('미국|뉴욕증시|나스닥|연준|엔비디아|마이크론|테슬라',title):tags.append('미국')
-    if src in ('KIS','전일시황','CNBC') and not tags and not sectors:return None
+    if not document:
+        flag=next((k for k,rx in CATALYST if re.search(rx,compact,re.I)),None)
+        if UNCERTAIN.search(compact) or RISK.search(compact):fields['warning']=True
+        elif flag:fields['catalyst']=flag
+    if src in ('KIS','전일시황','CNBC') and not tags and not sectors:
+        if not fields.get('catalyst') and not fields.get('warning'):return None
+        fields['mOnly']=True
     risk=src in ('DART','전일공시') and bool(RISK.search(re.sub(r'\s+','',title)))
     caution=bool(NEG.search(title)) or review
     if not tags and src in CHIPS:tags=['기업 발표']
@@ -257,7 +274,9 @@ def merge(now,days,fresh,old=None):
     for e in cache.get('items',[]):keep(e)
     items=sorted(unique.values(),key=lambda e:e['ts'],reverse=True)
     # Bound public history. Keep risk notices before other entries.
-    selected=[]
+    # Extra M-only signals must not displace the existing news window.
+    selected=[e for e in items if e.get('mOnly')][:160]
+    items=[e for e in items if not e.get('mOnly')]
     for kind,limit in [('filing',1600),('us',160),('news',400)]:
         arr=[e for e in items if ('filing' if e.get('id') else 'us' if e['src'] in US else 'news')==kind]
         selected.extend(sorted(arr,key=lambda e:not e['risk'])[:limit])
@@ -267,6 +286,7 @@ def merge(now,days,fresh,old=None):
 def index(archive):
     names,codes,sectors={},{},{}
     for e in archive.get('items',[]):
+        if e.get('mOnly'):continue
         if e.get('id'):
             names.setdefault(e['name'],[]).append(e)
             continue
@@ -300,7 +320,7 @@ def score(idx,name,code,sector):
 
 
 def brief(archive,idx,universe):
-    items=archive['items']
+    items=[e for e in archive['items'] if not e.get('mOnly')]
     counts=Counter(e['src'] for e in items)
     hits={}
     for c,(name,sector) in universe.items():

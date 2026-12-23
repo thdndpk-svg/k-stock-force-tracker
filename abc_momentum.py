@@ -425,9 +425,19 @@ class Desk:
         self.wave=Wave(start,end,part,capital=self.capital)
         self.learning=Experiment(Discovery(end,self.capital),Wave(start,end,part,capital=self.capital))
         self.evolution=Evolution(start,end,part,self.capital)
+        self.catalyst=None
+        self.m_flags=set()
         self.kfund=None
         self.breakout=None
         self.engulf=Engulf(self.capital,part,end)
+
+    def catalyst_call(self,method,*args):
+        m=self.catalyst
+        if not m or m.error:return
+        try:return getattr(m,method)(*args)
+        except Exception:
+            m.error=True
+            m.status='재료 검증 오류 · 모의 중지'
 
     def breakout_call(self,method,*args):
         b=self.breakout
@@ -481,6 +491,8 @@ class Desk:
         universe={c:(n,SECTOR.get(n,classify_stock(n)[0])) for c,n in self.names.items()}
         brief=events.brief(archive,idx,universe)
         self.archive,self.event_index,self.brief=archive,idx,brief
+        self.m_flags={c for x in archive['items'] if x.get('mOnly') and x.get('warning')
+                      for c in x.get('codes',[]) if len(x.get('codes',[]))==1}
         self.factors={}
         for radar in (self.radar,self.large):
             if radar:radar.apply_events(idx,brief)
@@ -505,6 +517,7 @@ class Desk:
         if not record.get('closed'):return False
         fund=record.get('fund',{})
         if fund.get('fallback') or fund.get('amount',self.capital)!=self.capital:return False
+        self.catalyst_call('carry',record,self.kfund)
         a=record.get('desk',{}).get('accounts',{})
         for k,account in [*self.books.items(),('D5000000',self.large)]:
             if account is None or account.base is not None:continue
@@ -518,6 +531,7 @@ class Desk:
         self.wave.reset()
         self.learning.call('reset')
         self.evolution.call('reset')
+        self.catalyst_call('reset')
         self.breakout_call('reset')
         for ledger in self.engulf.minute.values():ledger.reset()
         self.discovery.mark=None
@@ -553,6 +567,7 @@ class Desk:
                 self.engulf.tick(self,c,t,p,flow,q)
         except Exception:self.engulf.error=True
         self.breakout_call('tick',self,c,t,p,v,flow,q)
+        self.catalyst_call('tick',self,c,t,p,v,flow,q)
 
     def sample(self,t,tape):
         self.kfund=getattr(tape,'fund',None)
@@ -596,6 +611,7 @@ class Desk:
         self.paper_call('step',t,ranked,self.state)
         self.evolution.call('hstep',self,t,ranked)
         self.pick_risks=risks
+        self.catalyst_call('sample',self,t)
         self.discovery_call('scan',t)
         self.wave_call('sample',t)
         self.learning.call('sample',self,t)
@@ -629,6 +645,8 @@ class Desk:
         except Exception:data['engulf']={'error':True}
         if self.breakout:
             data['breakout']=self.breakout_call('view',self,now,full) or dict(error=True,part=self.part)
+        if self.catalyst:
+            data['catalyst']=self.catalyst_call('view',self,now,full) or dict(error=True,part=self.part)
         if full:data['eventChanges']=self.timeline[-100:]
         if not self.radar and self.brief:data['brief']=self.brief
         if full and self.part=='am':
@@ -636,6 +654,9 @@ class Desk:
         return data
 
     def pinned(self,c):
+        if self.catalyst and not self.catalyst.error:
+            m=self.catalyst.book
+            if any(x and x['code']==c for x in (m.held,m.pending)):return True
         return any(a.position and a.position['code']==c for a in self.books.values())
 
     def change(self,kind,t):
@@ -654,7 +675,9 @@ class Desk:
             if old and (self.pinned(old) or t-self.since[kind]<240):return None
             if self.dynamic and self.pinned(self.dynamic):new=self.dynamic
             else:
-                pool=[x['code'] for x in self.ranking+self.reserve if x['code'] not in self.core]
+                preferred=self.catalyst_call('priority',self,t) or []
+                pool=[x['code'] for x in preferred if x['code']!=old]
+                if not pool:pool=[x['code'] for x in self.ranking+self.reserve if x['code'] not in self.core]
                 new=min((c for c in pool if c!=old),key=lambda c:self.visited.get(c,0),default=None)
             if not new or old==new:return None
             if old and self.channel[BOOK]==old:return None
@@ -684,7 +707,8 @@ class Desk:
             return
         self.paused.discard(code)
         if adding:
-            name=next((x['name'] for x in self.ranking+self.reserve if x['code']==code),self.names.get(code,code))
+            priority=(self.catalyst.movers+(self.catalyst.screen or {}).get('seed',[])) if self.catalyst else []
+            name=next((x['name'] for x in priority+self.ranking+self.reserve if x['code']==code),self.names.get(code,code))
             self.visited[code]=t
             if self.dynamic!=code:self.changed+=1
             if self.dynamic and self.dynamic!=code:
@@ -836,7 +860,8 @@ async def scan_market(d,client=None):
                 for r in market_rows_from_volume_rank(more):
                     if 0<r['change_rate']<15:market[r['code']]=r
             plan=d.radar.plan if d.radar else {}
-            selected,_=shortlist(market,{},plan.get('signals',{}),plan.get('news') or [],d.core,d.event_index,d.capital)
+            selected,pool=shortlist(market,{},plan.get('signals',{}),plan.get('news') or [],d.core,d.event_index,d.capital)
+            d.catalyst_call('prioritize',d,pool,int(time.time()))
             d.movers=selected
             d.ranking=[r for r in selected if r['code'] not in d.core]
             # Also consider newly admitted candidates from the regular mobile refresh.

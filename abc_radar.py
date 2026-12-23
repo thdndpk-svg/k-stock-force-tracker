@@ -242,6 +242,10 @@ def read_plan(now,early=None,capital=CAPITAL):
         plan=dict(plan,archive=archive,picks=updated,brief=brief,
                   excluded=[x for x in pool if x['veto']][:8]+plan.get('excluded',[])[:8])
     except Exception as exc:print('Preopen context unavailable',type(exc).__name__)
+    # Keep identities only for the shared rotating slot. Do not alter the fixed picks.
+    plan['_watchNames']={r['code']:r['name'] for r in ranked if not r['veto']
+                         and isinstance(r['code'],str) and re.fullmatch('[0-9]{6}',r['code'])
+                         and isinstance(r['name'],str) and 0<len(r['name'])<=40}
     plan.pop('reserve',None)
     return plan
 
@@ -256,7 +260,7 @@ class Radar:
     def __init__(self,plan,capital=CAPITAL):
         self.capital=capital
         self.archive=plan.get('archive',{})
-        self.plan={k:v for k,v in plan.items() if k not in ('archive','reserve')}
+        self.plan={k:v for k,v in plan.items() if k not in ('archive','reserve','_watchNames')}
         self.pool={x['code']:x for x in plan['picks']}
         self.end=0
         self.hist={c:deque(maxlen=100) for c in self.pool}
@@ -293,7 +297,7 @@ class Radar:
         for c,r in self.pool.items():
             if c in fresh:self.pool[c]=fresh[c]
             else:self.pool[c]=dict(r,veto='재선정 제외',baseVeto='재선정 제외')
-        self.plan=dict({k:v for k,v in plan.items() if k not in ('archive','reserve')},picks=list(self.pool.values()))
+        self.plan=dict({k:v for k,v in plan.items() if k not in ('archive','reserve','_watchNames')},picks=list(self.pool.values()))
 
     def apply_events(self,idx,brief):
         self.pool={c:weighted(row,idx) for c,row in self.pool.items()}
