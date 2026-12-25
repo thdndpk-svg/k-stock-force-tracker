@@ -534,6 +534,18 @@ E·F·G의 청산 신호는 비용 포함 +1.6% 또는 −0.8%, +0.8% 도달 후
 </section>
 
 <section class="panelD" style="margin:12px 0;overflow-wrap:anywhere">
+<div id="leadersPanel">D3 · 시황 주도주 · 자료 대기</div>
+<details><summary>종목 선정과 매매 기준</summary><small>
+미국 반응, 국내 테마, 개별 공시·뉴스에서 장전 확인한 감시 종목만 그룹별 최대 2개로 고정합니다. 후보가 적은 그룹부터 중복을 제외하고 전일 거래대금과 등락으로 정렬합니다. 연관만으로 호재를 확정하지 않습니다.<br>
+감시군 최근 5초 기준 상승 비중 60% 이상이면 1분 거래대금 1억원 이상 상위 2개, 혼조·하락은 2억원 이상 1개입니다. 하락 우세면 중앙값보다 2%p 이상 강해야 합니다. 중앙값 −2% 이하 또는 표본 5개 미만이면 진입을 쉽니다. 시장 전체 지수와 다를 수 있습니다.<br>
+당일 상승 15% 미만, VWAP 이상, 매수 비중 55% 이상, 호가 차이 0.15% 이하로 전일 종가·고가, 시초 5분·20일·250일 고가 중 확인된 선을 3개 연속 체결 초에 돌파 유지해야 합니다. 다음 저항선이 있으면 1.1% 이상 여유를 확인합니다. 신호 후 3초 안에 다음 매도호가에서 정수 수량과 잔량을 확인합니다.<br>
+다음 저항선, 돌파선 아래 3초, 비용 포함 약 −0.8% 손절, +1.1% 이후 고점에서 −0.5% 추적, 10분 또는 구간 마감 전 매도를 결정합니다. 다음 매수호가와 잔량으로 정산해 체결 손익은 달라질 수 있습니다. 왕복 비용 0.30%는 한 번만 적용합니다. 이익 후 5분과 새 고점 확인 시 한 번 더 진입합니다. 최대 6건, 2연패 또는 실현 −2%부터 신규 진입을 중단합니다.
+</small></details>
+<details><summary>유지·제외 후보 판정 방법</summary><small>
+매일 동일한 원금으로 독립 시작하고 오전 잔고만 오후로 이월합니다. D2와 D3의 거래가 모두 있는 날만 계좌를 비교합니다. 매도 규칙은 같은 D3 매수에 D2 청산을 따로 추적한 결과이며 잔고에 합산하지 않습니다. 그룹별 실현액은 거래별 기여분입니다.<br>
+5거래일 이상, 매도·그룹은 10건 이상에서 날짜순 전반과 후반 모두 순익이 양수이고 비교 대상보다 앞서며 최대 기여 1건을 빼도 우위가 남으면 유지 후보입니다. 두 기간 모두 순손실이며 비교 우위도 없으면 제외 후보입니다. 누락·공백·미청산은 해당 검증에서 제외하고 온전한 날만 셉니다. 판정은 검토용이며 전략을 자동 삭제하거나 실주문하지 않습니다.
+</small></details></section>
+<section class="panelD" style="margin:12px 0;overflow-wrap:anywhere">
 <div id="edgePanel">D2 · 이슈와 돌파 지속 · 자료 대기</div>
 <details><summary>D2 진입·청산과 학습 기준</summary><small>
 고정 감시 종목에서 확인된 종목 뉴스·공시, 미국 반응 또는 업종 연관을 구별합니다. 업종 연관은 해당 기업의 호재를 뜻하지 않습니다.<br>
@@ -1911,6 +1923,7 @@ function paintFast(parts,day,live,missing,capital=100000,previewCash=capital){
  const totals=[trades.length,sold.length,sold.filter(x=>x.pnl>0).length,trades.filter(x=>x.qty).length];
  const ready=!missing&&Number.isFinite(fast?.cash)&&!!d?.parts?.am&&
    today.every((x,i)=>x.fast&&((!x.fund&&x.fast.base==null)||x.fast.base===(i?today[i-1].fast.cash:capital)));
+ try{put('leadersPanel',paintLeaders(parts,day,live,capital,missing))}catch{put('leadersPanel','D3 · 비교 자료 확인 필요')}
  try{put('edgePanel',paintEdge(today,day,live,capital,missing))}catch{put('edgePanel','D2 · 자료 검증 보류')}
  try{put('dDaily',dailyD(day,parts,ready,capital))}catch{put('dDaily','비교 자료 확인 중')}
  try{put('dReview',tradeReview(sold,'D',!ready||!d?.closed||today.length!==2))}catch{put('dReview','복기 자료 확인 중')}
@@ -1965,6 +1978,170 @@ function paintFast(parts,day,live,missing,capital=100000,previewCash=capital){
 }
 
 $('mPeriod').onchange=()=>showBudget();
+// D3. Only sealed, independently balanced, same-principal days enter the review.
+function leaderReview(parts,day,amount,since){
+ const dates=new Map(), paired=[], groups={'미국':[],'국내':[],'개별':[]};
+ let skipped=0,complete=0,empty=0,unmatched=0;
+ const int=Number.isSafeInteger;
+ const cost=(q,b,s)=>Math.floor(q*(s*1000-b*1003)/1000);
+ function leg(t,x,end){
+  return x&&!x.gap&&[x.sell,x.decision,x.exit,x.pnl].every(int)&&x.sell>0&&t.entry<=x.decision&&
+   x.decision<x.exit&&x.exit<end&&x.exit-x.decision<=5&&cost(t.qty,t.buy,x.sell)===x.pnl;
+ }
+ for(const part of parts){
+  if(part.day<'2026-12-28'||part.day>day||part.day<since)continue;
+  if(!dates.has(part.day))dates.set(part.day,[]);
+  dates.get(part.day).push(part);
+ }
+ const vs=[];
+ for(const [date,sessions] of [...dates].sort(([a],[b])=>a.localeCompare(b))){
+  if(date===day&&(!sessions.at(-1).closed||sessions.length<2))continue;
+  try{
+   let net=0,ref=0,n=0,m=0,at=0,baseline=true;
+   const trades=[],p=sessions[0].desk.leaders.plan;
+   if(sessions.length!==2||!p||p.day!==date||p.amount!==amount||p.since!==since||p.version!=='D3-1'||
+      !int(p.frozen)||!int(p.source)||p.source<Date.parse(date+'T00:00:00+09:00')/1000||p.frozen>=Date.parse(date+(date==='2027-01-04'?'T10':'T09')+':00:00+09:00')/1000||
+      p.source>p.frozen||(!p.rows.length&&(p.missing||!p.feeds.length||p.usMissing.length))||p.rows.length>6||new Set(p.rows.map(r=>r.code)).size!==p.rows.length||
+      p.rows.some(r=>!Object.hasOwn(groups,r.group)||p.rows.filter(v=>v.group===r.group).length>2||
+        !(0<r.evidence.ts&&r.evidence.ts<=r.evidence.seen&&r.evidence.seen<=p.frozen)))throw Error();
+   for(const [i,r] of sessions.entries()){
+    const x=r.desk.leaders,b=r.desk.edge,part=i?'pm':'am';
+    if(r.end!==Date.parse(date+(i?'T15:20:00':'T11:15:00')+'+09:00')/1000||!r.closed||r.stale||r.desk.errors||r.rejected?.length||r.fund?.fallback||r.fund?.amount!==amount||
+       r.fund.since!==since||r.asof!==x.sec||r.desk.sec!==r.asof||!(r.end-r.asof>0&&r.end-r.asof<=10)||
+       x.error||x.gaps||x.position||x.part!==part||!x.scans||x.seed!==amount+net||
+       x.plan.frozen!==p.frozen||x.plan.version!==p.version||x.plan.day!==date||
+       x.plan.since!==since||x.plan.amount!==amount||JSON.stringify(p.rows)!==JSON.stringify(x.plan.rows)||
+       p.rows.some(v=>!x.seen[v.code]))throw Error();
+    const start=i?sessions[0].end:Date.parse(date+(date==='2027-01-04'?'T10':'T09')+':00:00+09:00')/1000;
+    for(const t of x.trades){
+     if(!p.rows.some(v=>v.code===t.code&&v.group===t.group)||!int(t.qty)||!int(t.buy)||!int(t.signal)||
+        !int(t.entry)||t.signal<start||t.signal<=at||t.signal>=t.entry||t.entry-t.signal>3||t.buy<=0||
+        t.qty<=0||t.qty!==Math.floor((amount+net)*1000/(1003*t.buy))||!leg(t,t,r.end)||
+        t.fee!==t.qty*(t.sell-t.buy)-t.pnl)throw Error();
+     at=t.exit;net+=t.pnl;n++;
+     trades.push([date,t.group,t.pnl,leg(t,t.shadow,r.end)?t.shadow.pnl:null]);
+    }
+    if(n!==x.n||n>6||x.balance!==amount+net)throw Error();
+    if(!b||b.version!=='D2-1'||b.day!==date||b.part!==part||b.error||b.gaps||b.position||b.sec!==r.asof||
+       b.seed!==amount+ref||b.amount!==amount||b.since!==since||!Array.isArray(b.trades))baseline=false;
+    if(baseline){
+     for(const t of b.trades){
+      if(!leg(t,t,r.end)||t.qty!==Math.floor((amount+ref)*1000/(1003*t.buy)))baseline=false;
+      ref+=t.pnl;m++;
+     }
+     if(b.balance!==amount+ref||b.n!==m)baseline=false;
+    }
+   }
+   complete++;
+   if(!n)empty++;
+   if(n&&baseline&&m)vs.push([date,net,net-ref]);
+   for(const [date,g,pnl,alt] of trades){
+    groups[g].push([date,pnl,pnl]);
+    if(alt===null)unmatched++;
+    else paired.push([date,pnl,pnl-alt]);
+   }
+  }catch{skipped++}
+ }
+ return {complete,empty,skipped,unmatched,tests:[['D3 대 D2',leaderVerdict(vs,5)],['매도 규칙',leaderVerdict(paired,10)],
+   ...Object.entries(groups).map(([g,a])=>[g+' 후보',leaderVerdict(a,10)])]};
+}
+
+function leaderVerdict(rows,min){
+  const days=[...new Set(rows.map(r=>r[0]))],mid=days[Math.floor(days.length/2)];
+  const halves=[rows.filter(r=>r[0]<mid),rows.filter(r=>r[0]>=mid)];
+  const total=(a,k)=>a.reduce((s,x)=>s+x[k],0);
+  const stable=k=>total(rows,k)>Math.max(0,...rows.map(x=>x[k]));
+  let result='표본 부족';
+  if(days.length>=5&&rows.length>=min){
+   result=halves.every(a=>total(a,1)>0&&total(a,2)>0)&&stable(1)&&stable(2)?'유지 후보':
+    halves.every(a=>total(a,1)<0&&total(a,2)<=0)?'제외 후보':'추가 검증';
+  }
+  return {days:days.length,n:rows.length,net:total(rows,1),delta:total(rows,2),result};
+ }
+
+function leaderChart(rows,baseline){
+ const curves=['leaders','edge'].map(k=>rows.flatMap(r=>r.desk?.[k]?.trades||[]));
+ if(!baseline)curves[1]=[];
+ if(!curves.some(a=>a.length))return '';
+ const start=Date.parse(rows[0].day+(rows[0].day==='2027-01-04'?'T10':'T09')+':00:00+09:00')/1000;
+ const stop=rows.at(-1).desk.leaders.sec;
+ const lines=curves.map(a=>{let sum=0;return a.map(t=>[t.exit,sum+=t.pnl])});
+ const peak=Math.max(1,...lines.flatMap(a=>a.map(t=>Math.abs(t[1]))));
+ const x=t=>Math.max(2,Math.min(318,2+316*(t-start)/Math.max(1,stop-start))).toFixed(2);
+ const paths=lines.map((a,i)=>a.length?'<path stroke="'+(i?'#c7a1ff':'#51e5c0')+'" stroke-width="2" fill="none" d="M2 42'+a.map(([t,p])=>' H'+x(t)+' V'+(42-36*p/peak).toFixed(2)).join('')+' H318"/>':'').join('');
+ return '<div style="margin-top:10px"><small>누적 실현손익 · <span style="color:#51e5c0">D3</span>'+(curves[1].length?' / <span style="color:#c7a1ff">D2</span>':'')+' · 중심 0원 · 범위 ±'+wonQ(peak)+'</small>'+
+ '<svg style="display:block;width:100%;max-height:140px" role="img" aria-label="청산 시점별 손익" viewBox="0 0 320 84"><path stroke="#426077" stroke-dasharray="3 4" d="M2 42H318"/>'+paths+'</svg>'+
+ '<div class="flex"><small>'+tm(start)+'</small><small>'+tm(stop)+'</small></div></div>';
+}
+
+function paintLeaders(parts,day,live,amount,missing){
+ const rows=parts.filter(r=>r.day===day),last=rows.at(-1),a=last?.desk?.leaders,p=a?.plan,E=escQ;
+ const title='<div class="flex"><b>D3 · 시황 주도주</b><small>2·2·2 선별 / 독립 모의</small></div>';
+ const note=s=>'<div class="reasonD">'+s+'</div>';
+ if(!p)return title+note(!day||day<'2026-12-28'?'12월 28일부터 장전 근거가 있는 종목을 최대 6개 선별합니다. 이전 거래는 재생성하지 않습니다.':
+  a?.error?'장전 확정·오전 이월 검증 보류 · '+E(a.error):E(a?.wait||'수집 자료 대기'));
+ const stale=missing||rows.length>2||rows.some((r,i)=>{
+  const x=r.desk?.leaders;
+  return !x?.plan||x.error||r.stale||r.desk.errors||x.part!==(i?'pm':'am')||x.plan.version!=='D3-1'||
+   x.plan.day!==day||x.plan.amount!==amount||x.plan.since!==p.since||x.plan.frozen!==p.frozen||
+   r.fund?.fallback||r.fund?.amount!==amount||r.fund?.since!==p.since||x.seed!==(i?rows[0].desk.leaders.balance:amount)||
+   x.gaps||!Number.isSafeInteger(x.balance)||r.closed&&(r.rejected?.length||x.position||r.asof!==x.sec||
+   !(r.end-x.sec>0&&r.end-x.sec<=10)||!x.scans||x.plan.rows.some(v=>!x.seen[v.code]));
+ });
+ const fresh=live&&!last.closed&&last.sec===a.sec;
+ const state=stale?'자료·잔고 검증 보류':last.closed?(rows.length===2?'당일 종료':'오전 종료'):fresh?'● 실시간':'저장·최근 기록';
+ const b=last.desk.edge;
+ const baseline=rows.every((r,i)=>{
+  const z=r.desk?.edge;
+  return z?.version==='D2-1'&&!z.error&&!z.gaps&&z.day===day&&z.part===(i?'pm':'am')&&
+   z.amount===amount&&z.since===p.since&&z.seed===(i?rows[0].desk.edge.balance:amount)&&z.sec===r.desk.leaders.sec&&
+   (!r.closed||!z.position);
+ });
+ const cell=(label,val,hint)=>'<div><small>'+label+'</small><b>'+val+'</b><small>'+hint+'</small></div>';
+ const cash=x=>x.n?profitQ(x.balance-amount):'청산 없음';
+ const ret=x=>x.n?((x.balance-amount)*100/amount).toFixed(2)+'% · '+x.n+'건':'—';
+ const compare=!stale&&baseline&&b.n&&a.n;
+ const h=a.position, mark=h?.qty&&fresh&&a.mark&&a.sec-a.mark[0]<=2&&a.sec>=a.mark[0]?a.mark:null;
+ let out=title+note(state+' '+tm(a.sec)+' · 감시군 '+Number(a.size)+'종목 '+E(a.mode)+' · '+(a.mid==null?'중앙값 대기':Number(a.mid).toFixed(2)+'%'))+
+  '<div class="metaD">'+cell('D3 실현',cash(a),ret(a))+cell('D2 실현',baseline?cash(b):'보류',baseline?ret(b):'—')+
+  cell('D3 − D2',compare?profitQ(a.balance-b.balance):'—',compare?(a.balance> b.balance&&a.balance<amount?'손실 축소':'실현 기준'):'비교 대기')+'</div>'+
+  '<small>각 '+wonQ(amount)+' · D3 정산잔고 '+wonQ(a.balance)+' · 비용 '+wonQ(a.fees)+' · 순이익 '+Number(a.wins)+' / '+Number(a.n)+'건</small>'+
+  note(h?E(h.name)+' · '+(h.qty?tm(h.entry)+' 매수 '+wonQ(h.buy)+' × '+Number(h.qty)+'주 · '+(h.decision?'매도 대기':'보유')+
+  (mark?' · 평가 '+profitQ(mark[2]):' · 평가 대기'):'다음 호가 대기')+'<br>'+E(h.level)+' '+wonQ(h.line)+' → '+(h.target?wonQ(h.target):'고점 추적'):
+  last.closed?'보유 없음 · '+(!p.rows.length?E(a.wait):'구간 마감'):E(a.wait));
+ if(!stale)out+=leaderChart(rows,baseline);
+ out+='<small>장전 '+tm(p.frozen)+' 확정 · 감시 '+Number(p.universe)+'개 중 '+p.rows.length+'개 · 일봉 누락 '+Number(p.missing)+'개 · 미국 자료 누락 '+p.usMissing.length+'개</small>';
+ for(const group of ['미국','국내','개별']){
+  const picks=p.rows.filter(r=>r.group===group);
+  if(!picks.length)out+='<div class="evtLine">'+group+' · '+((group==='미국'?p.usMissing.length===5:!p.feeds.length)?'자료 미수신':'선정 없음')+'</div>';
+  for(const r of picks){
+   const c=r.code,v=a.sec-a.seen[c]<=2?a.latest[c]:null,rank=a.focus.indexOf(c),levels=r.levels;
+   out+='<div class="rowD"><div><b>'+(rank>=0?'<span class="upD">'+(rank+1)+'순위 </span>':'')+E(r.name)+'</b><small>'+group+' · '+E(r.evidence.label)+'</small></div>'+
+    '<div>'+(v?wonQ(v[3])+'<small>1분 '+(v[1]==null?'—':(v[1]/1e8).toFixed(1)+'억')+' · 매수 '+(v[2]==null?'—':Number(v[2])+'%')+'</small>':'시세 대기')+'</div>'+
+    '<div>'+E(a.status[c]||'대기')+'<small>'+tm(a.seen[c])+'</small></div></div>'+
+    '<small>전일 종가 '+wonQ(levels['전일 종가'])+' · 고가 '+wonQ(levels['전일 고가'])+' · 시초 '+(a.opening[c]?wonQ(a.opening[c]):'—')+
+    ' · 20일 '+(levels['20일 고가']?wonQ(levels['20일 고가']):'—')+' · 250일 '+(levels['250일 고가']?wonQ(levels['250일 고가']):'—')+'</small>';
+  }
+ }
+ const trades=rows.flatMap(r=>r.desk?.leaders?.trades||[]);
+ const valid=trades.filter(t=>!t.gap&&t.shadow?.exit&&!t.shadow.gap);
+ const change=valid.reduce((sum,t)=>sum+t.pnl-t.shadow.pnl,0);
+ out+=note('동일 매수 · 매도 방식만 비교 '+valid.length+' / '+trades.length+'건 · '+(valid.length&&!stale?'D3 차액 '+profitQ(change):'판단 보류'));
+ const counts=rows.flatMap(r=>Object.entries(r.desk?.leaders?.counts||{}).map(([key,n])=>E(key)+' '+Number(n))).join(' · ');
+ if(counts)out+='<small>'+counts+'</small>';
+ out+=trades.slice().reverse().map(t=>'<div class="evtLine"><b>'+E(t.name)+' · '+profitQ(t.pnl)+'</b> · '+E(t.regime)+' · '+E(t.level)+' 돌파 → '+E(t.why)+
+  '<br>'+tm(t.entry)+' '+wonQ(t.buy)+' × '+Number(t.qty)+'주 → '+tm(t.exit)+' '+wonQ(t.sell)+' · 비용 '+wonQ(t.fee)+
+  '<br><small>같은 매수에 D2 청산 적용 · '+(valid.includes(t)?tm(t.shadow.exit)+' '+profitQ(t.shadow.pnl):'미완료·자료 부족')+'</small></div>').join('');
+ const review=leaderReview(parts,day,amount,p.since);
+ out+='<h3>방법별 검증 · 동일 원금 기간</h3><small>검증 '+review.complete+'일 · 그중 무거래 '+review.empty+'일 · 불완전 '+review.skipped+'일 · 매도 비교 제외 '+review.unmatched+'건</small>';
+ for(const [key,v] of review.tests){
+  const comparison=key==='D3 대 D2'||key==='매도 규칙';
+  out+='<div class="rowD"><div>'+key+'<small>'+v.days+'일'+(key==='D3 대 D2'?' · 양쪽 거래일':' · '+v.n+'건')+'</small></div><div>'+
+    (v.n?profitQ(v.net):'—')+(comparison&&v.n?'<small>차이 '+profitQ(v.delta)+'</small>':'')+'</div><div>'+(!missing?v.result:'자료 확인 중')+'</div></div>';
+ }
+ return out;
+}
+
 function paintEdge(rows,day,live,capital,missing){
  const E=escQ, last=rows.at(-1), x=last?.desk?.edge, base=rows[0]?.desk?.edge;
  const title='<div class="flex"><b>D2 · 이슈와 돌파 지속</b><small>당일 독립 모의 · 실주문 없음</small></div>';

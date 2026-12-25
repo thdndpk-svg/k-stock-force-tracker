@@ -250,6 +250,7 @@ class Breakout:
         self.error=False
         self.state='이월 확인 중'
         self.screen={}
+        self.leader_levels={}
         self.scanned=self.frozen=self.gaps=0
         self.status='장전 일봉 대기'
         self.opening={}
@@ -478,6 +479,8 @@ async def prepare(book,client,day,days,fund,names):
         if data.get('rt_cd')!='0':raise RuntimeError('quote rejected')
         return data
 
+    from abc_leaders import daily_levels, FIRST as LEADER_FIRST
+    extensions = {}
     book.status='장전 검사 완료'
     try:
         for c,name in pool.items():
@@ -492,6 +495,12 @@ async def prepare(book,client,day,days,fund,names):
                     rows.update(page)
                     if len(rows)>=127 or max(rows)!=prior:break
                     end=(date.fromisoformat(min(page))-timedelta(days=1)).strftime('%Y%m%d')
+                if day >= LEADER_FIRST:
+                    levels = daily_levels(rows, prior)
+                    if levels:
+                        book.leader_levels[c] = levels
+                        if 150 <= len(rows) < 250:
+                            extensions[c] = rows
                 r=setup(rows,prior)
                 book.screen[c]=dict(r,code=c,name=name,flow=None)
             except (IndexError,KeyError,ValueError,TypeError):
@@ -511,6 +520,28 @@ async def prepare(book,client,day,days,fund,names):
     except Exception:
         book.status='장전 자료 일부 미수신'
     book.freeze(days,int(time.time()))
+    # L completes first. At most one older page per symbol, within the existing
+    # rate limit and pre-open deadline. Never retry errors for optional levels.
+    if book.status != '장전 검사 완료' or getattr(client,'access_denied',False):
+        return
+    for c, rows in extensions.items():
+        if time.time()+40 >= cutoff:
+            break
+        try:
+            stop = date.fromisoformat(min(rows))-timedelta(days=1)
+            data = await get(client.daily_chart,c,(stop-timedelta(days=190)).strftime('%Y%m%d'),
+                             stop.strftime('%Y%m%d'))
+            rows.update(daily_rows(data,stop.strftime('%Y%m%d')))
+            book.leader_levels[c] = daily_levels(rows,prior)
+        except KisAccessError:
+            client.access_denied = True
+            break
+        except KisTransientError as exc:
+            if exc.stage == 'token':
+                client.access_denied = True
+            break
+        except Exception:
+            break
 
 
 async def carry_later(d,day,days):
