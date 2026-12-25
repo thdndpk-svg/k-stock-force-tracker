@@ -533,6 +533,15 @@ E·F·G의 청산 신호는 비용 포함 +1.6% 또는 −0.8%, +0.8% 도달 후
 </details>
 </section>
 
+<section class="panelD" style="margin:12px 0;overflow-wrap:anywhere">
+<div id="edgePanel">D2 · 이슈와 돌파 지속 · 자료 대기</div>
+<details><summary>D2 진입·청산과 학습 기준</summary><small>
+고정 감시 종목에서 확인된 종목 뉴스·공시, 미국 반응 또는 업종 연관을 구별합니다. 업종 연관은 해당 기업의 호재를 뜻하지 않습니다.<br>
+1분 거래대금 1억원 이상, 최근 10초 매수 체결 비중 55% 이상, VWAP 이상, 호가 차이 0.15% 이하, 관측 가격폭이 왕복 비용 0.30%와 호가 차이를 덮는 경우를 봅니다. 호가 수급이 관측되면 음수인 경우 제외합니다. 직전 60초 고가 돌파 후 3개 연속 체결 초에 확인하며, 다음 호가의 매도·매수 잔량 안에서만 모의 체결합니다.<br>
+비용 후 약 −0.8% 손절, 매수가 대비 +1.1%부터 고점 대비 −0.5% 추적, 지지선 아래에서 매수 비중 42% 미만 3초 또는 최대 10분 경과 시 매도를 결정합니다. 가격 공백 때문에 실제 모의 손실은 더 클 수 있습니다.<br>
+매일 원금부터 시작해 오전 잔고를 오후로 이월합니다. 하루 최대 6건, 기준형 2연패 또는 실현 −2%부터 신규 진입 중단. 같은 종목은 이익 후 5분이 지나 직전 보유 고점을 넘을 때만 1회 추가 진입합니다.<br>
+학습형은 같은 시각·가격을 공유하고 자체 잔고로 수량을 계산합니다. 직전 최대 5거래일의 같은 원금 기준형에서 근거별 5건 이상, 거래한 날 중 과반이자 최소 이틀 손실, 순수익률 합계가 음수인 근거군만 다음 날 제외합니다. 표본이 적거나 누락되면 추가 제외를 보류합니다. 무거래는 수익이 아닙니다.
+</small></details></section>
 <div class="flex"><b>급등주 발굴 · D 모의계좌</b><small id="fastStamp">데이터 확인 중</small></div>
 <div class="boardD">
 <div class="panelD primaryD">
@@ -1902,6 +1911,7 @@ function paintFast(parts,day,live,missing,capital=100000,previewCash=capital){
  const totals=[trades.length,sold.length,sold.filter(x=>x.pnl>0).length,trades.filter(x=>x.qty).length];
  const ready=!missing&&Number.isFinite(fast?.cash)&&!!d?.parts?.am&&
    today.every((x,i)=>x.fast&&((!x.fund&&x.fast.base==null)||x.fast.base===(i?today[i-1].fast.cash:capital)));
+ try{put('edgePanel',paintEdge(today,day,live,capital,missing))}catch{put('edgePanel','D2 · 자료 검증 보류')}
  try{put('dDaily',dailyD(day,parts,ready,capital))}catch{put('dDaily','비교 자료 확인 중')}
  try{put('dReview',tradeReview(sold,'D',!ready||!d?.closed||today.length!==2))}catch{put('dReview','복기 자료 확인 중')}
  const lead=items[0],leadState=scan[lead?.code]?.[0];
@@ -1955,6 +1965,42 @@ function paintFast(parts,day,live,missing,capital=100000,previewCash=capital){
 }
 
 $('mPeriod').onchange=()=>showBudget();
+function paintEdge(rows,day,live,capital,missing){
+ const E=escQ, last=rows.at(-1), x=last?.desk?.edge, base=rows[0]?.desk?.edge;
+ const title='<div class="flex"><b>D2 · 이슈와 돌파 지속</b><small>당일 독립 모의 · 실주문 없음</small></div>';
+ const warn=t=>'<div class="reasonD">'+E(t)+'</div>';
+ const done=rows.flatMap(r=>r.fast?.trades||[]).filter(t=>t.exit);
+ const sum=fn=>done.reduce((s,r)=>s+fn(r),0);
+ const net=sum(r=>r.pnl),gross=sum(r=>(r.sell-r.buy)*r.qty);
+ const bill=done.length?'<small>기존 D · 청산 '+done.length+'건 · 비용 전 '+profitQ(gross)+' − 비용 '+wonQ(gross-net)+' = 순손익 '+profitQ(net)+'</small>':'';
+ const header=title+bill;
+ if(!x?.version)return header+warn(day<'2026-12-28'?'12월 28일부터 새 호가로 검증합니다. 이전 매매는 재생성하지 않습니다.':x?.error?'자료 오류 · 정산 보류':x?.wait||'첫 수신 대기');
+ if(missing||rows.length>2||rows.some((r,i)=>{
+   const a=r.desk?.edge;
+   return !a||a.error||r.stale||r.desk.errors||a.version!=='D2-1'||a.part!==(i?'pm':'am')||a.day!==day||
+    a.frozen!==base.frozen||r.fund?.fallback||a.since!==r.fund?.since||a.amount!==capital||r.fund?.amount!==capital||
+    a.seed!==(i?base.balance:capital)||a.pairedSeed!==(i?base.pairedBalance:capital)||
+    (r.closed&&(a.position||!r.asof||r.asof!==a.sec||r.end-a.sec>10||r.end<a.sec||r.rejected?.length))||
+    ![a.balance,a.pairedBalance,a.n,a.pairedN].every(Number.isSafeInteger);
+ }))return header+warn('원금·구간 또는 미청산 기록 확인 필요 · 비교 보류');
+ const held=x.position, mark=x.mark, fresh=live&&!last.closed&&last.sec===x.sec;
+ const status=x.pairedMiss?'동일 호가 잔량 부족 · 학습 비교 보류':rows.some(r=>r.desk.edge.gaps)?'시세 공백 · 비교 보류':last.closed?(rows.length===2?'당일 마감':'오전 종료'):fresh?'● 실시간':'저장·최근 기록';
+ const cell=(label,n,pnl)=>'<div><small>'+label+' · '+n+'건</small><b class="'+(pnl>0?'upD':pnl<0?'downD':'')+'">'+(n?profitQ(pnl):'—')+'</b><small>'+(n?(100*pnl/capital).toFixed(2)+'% · 잔고 '+wonQ(capital+pnl):'청산 없음')+'</small></div>';
+ const p=x.balance-capital,l=x.pairedBalance-capital;
+ const detail=r=>'<b>'+E(r.name)+'</b> · '+E(r.group)+' · '+E(r.evidence?.label||'근거 대기')+' · '+(r.pairedMiss?'학습형 잔량 부족':r.accepted?'학습형 통과':'학습형 제외');
+ const quote=held?.qty&&fresh&&mark&&x.sec>=mark[0]&&x.sec-mark[0]<=2?' · 평가 '+profitQ(mark[2]):'';
+ const position=held?'<div class="reasonD">'+detail(held)+'<br>'+(held.qty?tm(held.entry)+' 매수 '+wonQ(held.buy)+' × '+held.qty+'주'+quote+(held.decision?' · 매도 대기':' · 보유 중'):'다음 호가 대기')+'</div>':warn(last.closed?'보유 없음':x.wait);
+ const recent=rows.flatMap(r=>r.desk.edge.trades||[]).filter((v,i,a)=>a.findIndex(z=>z.signal===v.signal)===i).slice(-3).reverse();
+ const log=recent.map(r=>'<div class="evtLine">'+detail(r)+'<br>'+tm(r.entry)+' '+wonQ(r.buy)+' → '+tm(r.exit)+' '+wonQ(r.sell)+' · '+r.qty+'주 · '+E(r.why)+' · '+profitQ(r.pnl)+'</div>').join('');
+ const study=x.skipped.length?'누락 '+x.skipped.length+'일 · 제외 규칙 보류':x.blocked.length?'제외 근거군 '+x.blocked.map(E).join(', '):'추가 제외 없음';
+ const history=(x.results||[]).map(([date,num,v,numL,w])=>E(date.slice(5))+' · 기준 '+(num?profitQ(v):'미거래')+' / 학습 '+(numL?profitQ(w):'미거래')).join('<br>');
+ const counts=Object.entries(x.counts||{}).map(([k,v])=>E(k)+' '+Number(v)).join(' · ');
+ return header+'<div class="reasonD">'+status+' '+tm(x.sec)+' · 각 '+wonQ(capital)+' · 실현 기준</div>'+
+ '<div class="metaD">'+cell('D2 기준',x.n,p)+(x.pairedMiss?'<div>학습형 정산 보류</div>':cell('D2 학습',x.pairedN,l))+
+ '<div><small>기준 비용 · 순이익 거래</small><b>'+wonQ(x.fees)+'</b><small>'+x.wins+' / '+x.n+'건</small></div></div>'+
+ position+'<small>과거 '+x.used.length+'일 · '+study+(history?'<br>'+history:'')+(counts?'<br>이번 구간 대기·취소 횟수 · '+counts:'')+'</small>'+log;
+}
+
 function dailyD(day,parts,ready,capital){
  const rows=parts.filter(x=>x.day===day),sessions=rows.map(x=>x.fast?.daily),a=sessions[0],z=sessions.at(-1);
  if(!day||day<'2026-12-23')return '';
@@ -2036,7 +2082,7 @@ function paintCatalyst(parts,day,live){
  const states=m.rows.find(r=>r.code===f?.code);
  const mark=a.mark;
  const mQuote=fresh&&mark&&m.sec-mark[0]<=3&&m.sec>=mark[0];
- const source=(m.us?'미국 자료 '+tm(m.us)+(m.missing?.length?' · 미확인 '+m.missing.map(E).join(', '):''):'미국 반응 자료 미확인')+' · '+(m.feeds.map(E).join(' / ')||'국내 자료 수신 미확인');
+ const source=(m.us?'미국 자료 '+tm(m.us)+(m.rebuilt?.length?' · 종가 재조회 '+m.rebuilt.map(E).join(', '):'')+(m.missing?.length?' · 미확인 '+m.missing.map(E).join(', '):''):'미국 반응 자료 미확인')+' · '+(m.feeds.map(E).join(' / ')||'국내 자료 수신 미확인');
  box.innerHTML='<small>장전 확정 '+tm(m.frozen)+' · '+source+'</small>'+
   '<div class="mStage"><div><small>감시 중 재료 일치</small><b>'+Number(m.matched)+' / '+Number(m.seen)+'</b></div><div><small>진입 신호</small><b>'+Number(m.count)+'건</b></div><div><small>청산 · 수익 거래</small><b>'+Number(a.n)+' · '+Number(a.wins)+'</b></div></div>'+
   '<div class="boardD"><div><span class="statusD hotD">'+E(stage)+'</span> <span class="mFocus">'+E(f?.name||'후보 대기')+'</span>'+

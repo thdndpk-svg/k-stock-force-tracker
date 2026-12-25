@@ -3,6 +3,7 @@ No placement, extra subscriptions, or changes to the live strategy. The experime
 re-sizes retained fills; skipping a trade does not invent replacement signals.
 """
 import asyncio
+import abc_edge
 import time
 from copy import deepcopy
 from math import isfinite
@@ -133,7 +134,9 @@ def previous_days(day, days, fund):
 
 
 async def prepare(d, day, days):
-    if d.part != 'am' or not d.radar:
+    if d.part != 'am':return
+    if not d.radar:
+        if hasattr(d,'edge'):d.edge.error='universe'
         return
     radar = d.radar
     try:
@@ -141,11 +144,18 @@ async def prepare(d, day, days):
         if f.get('fallback') or not f['since'] in days or f['since'] > day or f['amount'] != radar.capital:
             raise ValueError('fund')
         prior = previous_days(day, days, f)
+        samples = {}
         async def session(x):
             am, pm = await asyncio.gather(*(asyncio.to_thread(read_session, x, p) for p in ('am','pm')))
+            if x >= abc_edge.FIRST:
+                try:samples[x] = abc_edge.audit(x, am, pm, f)
+                except (ValueError, KeyError, IndexError, TypeError, ArithmeticError):pass
             return audit(x, am, pm, f)
         results = await asyncio.wait_for(asyncio.gather(*(session(x) for x in prior),
                                                        return_exceptions=True), 15)
+        if hasattr(d, 'edge'):
+            skipped_edge = [x for x in prior if x >= abc_edge.FIRST and x not in samples]
+            d.edge.call('start',day,f,int(time.time()),samples,skipped_edge)
         history = [x for x in results if isinstance(x, dict)]
         skipped = [x for x, r in zip(prior, results) if not isinstance(r, dict)]
         if prior and prior[-1] in skipped:
@@ -156,6 +166,7 @@ async def prepare(d, day, days):
         radar.daily = dict(version=VERSION, day=day, part='am', history=history, skipped=skipped, frozen=now,
                            rule=recommend(history), seed=f['amount'], amount=f['amount'], since=f['since'])
     except Exception:
+        if hasattr(d,'edge') and not d.edge.plan:d.edge.error='history'
         radar.daily = dict(version=VERSION, day=day, error='history')
     radar.rev += 1
 

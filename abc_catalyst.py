@@ -16,13 +16,54 @@ DIRECT = ('계약·수주', '자사주 취득', '자사주 소각', '시설투�
 US = ('MU','NVDA','AMD','AVGO','TSLA')
 
 
+def overnight(data, day, previous, now):
+    """Fill stale US closes only. Keep the prior KR ranking and its actual date."""
+    import us_reaction as source
+    from datetime import date
+    from concurrent.futures import ThreadPoolExecutor
+    if (now.date().isoformat()!=day or not 6<=now.hour<9 or data['end']!=previous
+        or datetime.fromisoformat(data['updated'])>now):
+        return data
+    def usable(g):
+        p=g.get('pending')
+        return p and previous<=p[0]<day and p[0]==g['latest']
+    fresh=datetime.fromisoformat(data['updated']).astimezone(events.KST)
+    current=fresh.date()==now.date() and fresh.hour>=6
+    drivers={k:g for k,g in data['drivers'].items() if k in US and current and usable(g)}
+    want=[k for k in US if k in data['drivers'] and k not in drivers]
+    if not want:return data
+    def refresh(symbol):
+        try:
+            bars=source.yahoo(symbol,now)
+            _,pending=source.align(bars,[date.fromisoformat(previous)],now)
+            if pending and previous<=pending[0]<day and pending[0]==max(bars).isoformat():
+                return symbol,dict(data['drivers'][symbol],latest=pending[0],pending=pending)
+        except Exception:pass
+    with ThreadPoolExecutor(2) as pool:
+        rebuilt=dict(row for row in pool.map(refresh,want) if row)
+    if not rebuilt:return data
+    drivers.update(rebuilt)
+    return dict(data,drivers=drivers,updated=now.isoformat(timespec='seconds'),
+                rebuilt=sorted(rebuilt),missing=[k for k in US if k not in drivers])
+
+
 def reaction(day, previous):
-    """Read the existing public daily result, never wait on the quote connection."""
+    """Bounded background read; a failed refresh never replaces an older record."""
+    from time import time
+    data=None
+    for attempt in range(2):
+        try:
+            with urlopen(overseas.URL+'?v='+str(int(time()))+'-'+str(attempt),timeout=5) as f:
+                result=json.loads(f.read(1500000))
+            stamp=datetime.fromisoformat(result['updated'])
+            if not stamp.tzinfo or result['end']!=previous:continue
+            if data is None or stamp>datetime.fromisoformat(data['updated']):data=result
+            if events.at(day,'060000')<=stamp.timestamp()<events.at(day,'090000'):break
+        except Exception:continue
+    if not data:return None
     try:
-        with urlopen(overseas.URL, timeout=6) as f:
-            data=json.loads(f.read(1500000))
+        data=overnight(data,day,previous,datetime.now(events.KST))
         stamp=datetime.fromisoformat(data['updated'])
-        if not stamp.tzinfo or data['end']!=previous:return None
         hits=overseas.candidates(data,day)
         rows={}
         for symbol in US:
@@ -36,8 +77,11 @@ def reaction(day, previous):
                 if label not in hits.get(c,[]) or not re.fullmatch('[0-9]{6}',c):continue
                 rows.setdefault(c,[]).append(dict(src=symbol,label=f'{label} {move:+.2f}% · 과거 반응',
                                                  date=date,ts=int(stamp.timestamp()),n=r['vn']))
-        return dict(stamp=int(stamp.timestamp()),rows=rows,
-                    missing=[s for s in US if data['drivers'].get(s,{}).get('latest','')<previous or s in (data.get('missing') or [])])
+        return dict(stamp=int(stamp.timestamp()),rows=rows,rebuilt=data.get('rebuilt',[]),
+                    missing=[s for s in US if not data['drivers'].get(s,{}).get('pending')
+                             or not previous<=data['drivers'][s]['latest']<day
+                             or data['drivers'][s]['pending'][0]!=data['drivers'][s]['latest']
+                             or s in (data.get('missing') or [])])
     except Exception:
         return None
 
@@ -83,7 +127,7 @@ def freeze(day,previous,opening,at,archive,us):
                     if note:codes[code].append(note)
     feeds=[k for k in ('KIS','전일시황','DART','전일공시') if archive.get('feeds',{}).get(k,{}).get('ok')]
     return dict(day=day,frozen=at,since=since,us=us and us['stamp'],feeds=feeds,
-                missing=us['missing'] if us else list(US),veto=sorted(veto),
+                rebuilt=us.get('rebuilt',[]) if us else [],missing=us['missing'] if us else list(US),veto=sorted(veto),
                 names={k:v[:3] for k,v in names.items()},codes={k:v[:5] for k,v in codes.items()})
 
 
@@ -329,7 +373,7 @@ class Catalyst:
         tape=d.tapes.get(focus['code']) if focus else None
         s=self.screen or {}
         return dict(version=VERSION,part=self.part,day=self.day,error=self.error,sec=self.last,
-                    frozen=s.get('frozen'),us=s.get('us'),feeds=s.get('feeds',[]),missing=s.get('missing',[]),
+                    frozen=s.get('frozen'),us=s.get('us'),rebuilt=s.get('rebuilt',[]),feeds=s.get('feeds',[]),missing=s.get('missing',[]),
                     screen=s if full else None,capital=a.capital,account=a.view(t,full),state=self.status,
                     watched=len(self.checked),matched=sum(bool(r['proof']) for r in self.rows),
                     count=len(self.signals),signals=self.signals if full else [],blocks=dict(self.blocks),

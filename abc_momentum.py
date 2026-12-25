@@ -14,6 +14,7 @@ from abc_engulf import Engulf
 import abc_breakout
 from abc_learning import Experiment
 import abc_daily
+from abc_edge import Edge
 from abc_evolve import Evolution
 from datetime import datetime
 
@@ -392,6 +393,7 @@ class Desk:
         self.open_time=start if part=='am' else start-3600
         self.names=dict(names)
         self.core=set(names)
+        self.edge=Edge(part,self.capital,end)
         self.radar=radar
         self.archive=radar.archive if radar else {}
         self.event_index=events.index(self.archive)
@@ -519,6 +521,8 @@ class Desk:
         fund=record.get('fund',{})
         if fund.get('fallback') or fund.get('amount',self.capital)!=self.capital:return False
         self.catalyst_call('carry',record,self.kfund)
+        if self.kfund and self.part=='pm':
+            self.edge.call('carry',datetime.fromtimestamp(self.end,events.KST).date().isoformat(),self.kfund,record)
         a=record.get('desk',{}).get('accounts',{})
         for k,account in [*self.books.items(),('D5000000',self.large)]:
             if account is None or account.base is not None:continue
@@ -533,6 +537,7 @@ class Desk:
         self.learning.call('reset')
         self.evolution.call('reset')
         self.catalyst_call('reset')
+        self.edge.call('reset')
         self.breakout_call('reset')
         for ledger in self.engulf.minute.values():ledger.reset()
         self.discovery.mark=None
@@ -569,6 +574,7 @@ class Desk:
         except Exception:self.engulf.error=True
         self.breakout_call('tick',self,c,t,p,v,flow,q)
         self.catalyst_call('tick',self,c,t,p,v,flow,q)
+        self.edge.call('tick',self,c,t,p,flow,q)
 
     def sample(self,t,tape):
         self.kfund=getattr(tape,'fund',None)
@@ -613,6 +619,7 @@ class Desk:
         self.evolution.call('hstep',self,t,ranked)
         self.pick_risks=risks
         self.catalyst_call('sample',self,t)
+        self.edge.call('sample',self,t)
         self.discovery_call('scan',t)
         self.wave_call('sample',t)
         self.learning.call('sample',self,t)
@@ -648,6 +655,8 @@ class Desk:
             data['breakout']=self.breakout_call('view',self,now,full) or dict(error=True,part=self.part)
         if self.catalyst:
             data['catalyst']=self.catalyst_call('view',self,now,full) or dict(error=True,part=self.part)
+        try:data['edge']=self.edge.view(now,full)
+        except Exception:data['edge']={'error':'snapshot'}
         if full:data['eventChanges']=self.timeline[-100:]
         if not self.radar and self.brief:data['brief']=self.brief
         if full and self.part=='am':

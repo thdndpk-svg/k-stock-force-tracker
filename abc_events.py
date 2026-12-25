@@ -35,6 +35,8 @@ DOC_RULES={
     '배당 결정':'배당결정',
 }
 REVIEW=re.compile('(?:자기주식|자사주)처분|신탁계약해지|발행실적보고서|실적발표예고|실적공시예고|실적발표안내')
+# Separate context for D2. Do not turn a sector headline into a D buy score.
+SECURITY=re.compile(r'사이버\s*보안|정보\s*보안|정보보호|보안주|해킹|랜섬웨어|개인정보\s*유출|cyber[ -]?(?:security|attack)|ransomware|data breach',re.I)
 THEMES={
     '반도체':r'반도체|마이크론|엔비디아|semiconductor|micron|nvidia|memory chip|\b(chips?|HBM|TSMC|AMD|SK hynix|DRAM)\b',
     '2차전지':r'배터리|이차전지|2차전지|batter(y|ies)|lithium',
@@ -113,8 +115,14 @@ def event(src,title,ts,**fields):
         flag=next((k for k,rx in CATALYST if re.search(rx,compact,re.I)),None)
         if UNCERTAIN.search(compact) or RISK.search(compact):fields['warning']=True
         elif flag:fields['catalyst']=flag
+    if not document and SECURITY.search(title):
+        fields['security']=True
+        if re.search('유출|해킹|침해|랜섬웨어|data breach|ransomware|cyberattack',title,re.I):
+            fields['incident']=True
     if src in ('KIS','전일시황','CNBC') and not tags and not sectors:
-        if not fields.get('catalyst') and not fields.get('warning'):return None
+        if fields.get('security') and not fields.get('catalyst') and not fields.get('warning'):
+            fields['edgeOnly']=True
+        if not fields.get('catalyst') and not fields.get('warning') and not fields.get('edgeOnly'):return None
         fields['mOnly']=True
     risk=src in ('DART','전일공시') and bool(RISK.search(re.sub(r'\s+','',title)))
     caution=bool(NEG.search(title)) or review
@@ -275,7 +283,8 @@ def merge(now,days,fresh,old=None):
     items=sorted(unique.values(),key=lambda e:e['ts'],reverse=True)
     # Bound public history. Keep risk notices before other entries.
     # Extra M-only signals must not displace the existing news window.
-    selected=[e for e in items if e.get('mOnly')][:160]
+    selected=[e for e in items if e.get('edgeOnly')][:40]
+    selected.extend([e for e in items if e.get('mOnly') and not e.get('edgeOnly')][:160])
     items=[e for e in items if not e.get('mOnly')]
     for kind,limit in [('filing',1600),('us',160),('news',400)]:
         arr=[e for e in items if ('filing' if e.get('id') else 'us' if e['src'] in US else 'news')==kind]
