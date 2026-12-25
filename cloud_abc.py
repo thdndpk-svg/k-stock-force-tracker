@@ -13,6 +13,7 @@ import abc_exit_lab as lab15
 import abc_capital
 import abc_breakout
 import abc_catalyst
+import abc_global_flow
 from abc_perps import Perps
 import json
 import os
@@ -655,6 +656,7 @@ async def session(day,part):
     await asyncio.sleep(max(0,start-100-time.time()))
     # Start the public read in parallel. Never hold up the exchange stream for M.
     previous=abc_catalyst.events.prior(datetime.fromtimestamp(start,KST),DAYS)
+    public_task=asyncio.create_task(abc_global_flow.collect(day,previous)) if part=="am" and day>="2026-12-28" else None
     m_task=asyncio.create_task(asyncio.to_thread(abc_catalyst.reaction,day,previous)) if part=='am' else None
     if time.time()<start-35 and not getattr(client,'access_denied',False):
         try:early=await asyncio.wait_for(momentum.news_batch(client,True,True),timeout=17)
@@ -687,6 +689,11 @@ async def session(day,part):
         e.budget.expand(await asyncio.to_thread(abc_budget.discover,NAMES,SECTORS))
 
     desk=e.budget.desk=momentum.Desk(start,end,part,{c:x[0] for c,x in e.budget.symbols.items()},e.budget.radar,capital)
+    if public_task:
+        if public_task.done():
+            try:desk.global_data=public_task.result()
+            except Exception:pass
+        else:public_task.cancel()
     desk.kfund=fund
     desk.breakout=breakout or abc_breakout.Breakout(start,end,part,capital)
     desk.breakout.day=day

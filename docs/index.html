@@ -533,6 +533,16 @@ E·F·G의 청산 신호는 비용 포함 +1.6% 또는 −0.8%, +0.8% 도달 후
 </details>
 </section>
 
+<section class="panelD" id="foreignDesk" style="margin:12px 0;overflow-wrap:anywhere">
+<div class="flex"><b>D4 · 외국계 수급과 미국 자금</b><small>독립 모의 · 실주문 없음</small></div>
+<div id="foreignPanel">공개 보유 내역 확인 중</div>
+<details><summary>무엇을 확인할 수 있나요?</summary>
+<small>거래원은 주문을 중개한 증권사입니다. 최종 투자자의 이름·국적과 다를 수 있습니다. 한국투자증권 회원사 자료는 기존 수집기의 대기 시간에 순차 조회합니다. 시각은 조회 완료 기준이며 실시간 체결 시각과 다릅니다. 상위 창구는 매수와 매도가 별도 순위여서 누락된 쪽을 0으로 계산하지 않습니다.<br>
+D3 신호 중 외국계 당일 순매수가 양수이고 최근 두 조회 사이 증가한 경우에만 모의 진입합니다. 조회 간격 5~150초, 자료 유효시간 150초입니다. D3와 같은 후속 호가에서 독립 원금과 잔량으로 수량을 계산합니다. 기본 매도 규칙에 외국계 순매도 전환을 추가했습니다. 정수 주수, 왕복 0.30%, 오전 현금만 오후 이월. 무거래·조회 부족은 우위 판정에서 제외합니다.<br>
+블랙록 iShares EWY는 한국 지수를 추종합니다. 7일 이내 서로 다른 두 기준일의 보유 수량과 ETF 한 좌당 수량이 함께 증가(좌당 +0.10% 이상)한 기존 편입주를 추립니다. 신규·비교 불가·좌당 변화 30% 초과는 제외합니다. 리밸런싱과 기업행동의 영향이 남을 수 있습니다. 공개 자료 수신 후 감시군의 첫 1분 유효 매도호가로 종목마다 같은 가상 원금을 적용하고 1·3·5·10·30분 뒤 매수호가로 평가합니다. 이 관측은 D4 잔고에 합산하지 않습니다.<br>
+미국 연계 후보에만 블랙록 2026년 2→3분기 13F 미국 주식 수량 변화와 최근 30일 미 의회 공개 주식 매수·매도 신고 건수를 붙입니다. 공개된 시점 이후부터 연구용으로만 비교합니다. 국내 대량보유 공시는 수집된 목록 일부이며 원문에서 보유 목적과 방향을 확인하세요.</small>
+</details>
+</section>
 <section class="panelD" style="margin:12px 0;overflow-wrap:anywhere">
 <div id="leadersPanel">D3 · 시황 주도주 · 자료 대기</div>
 <details><summary>종목 선정과 매매 기준</summary><small>
@@ -1923,6 +1933,7 @@ function paintFast(parts,day,live,missing,capital=100000,previewCash=capital){
  const totals=[trades.length,sold.length,sold.filter(x=>x.pnl>0).length,trades.filter(x=>x.qty).length];
  const ready=!missing&&Number.isFinite(fast?.cash)&&!!d?.parts?.am&&
    today.every((x,i)=>x.fast&&((!x.fund&&x.fast.base==null)||x.fast.base===(i?today[i-1].fast.cash:capital)));
+ try{put('foreignPanel',paintForeign(parts,day,live,capital,missing))}catch{put('foreignPanel','D4 · 자료 검증 보류')}
  try{put('leadersPanel',paintLeaders(parts,day,live,capital,missing))}catch{put('leadersPanel','D3 · 비교 자료 확인 필요')}
  try{put('edgePanel',paintEdge(today,day,live,capital,missing))}catch{put('edgePanel','D2 · 자료 검증 보류')}
  try{put('dDaily',dailyD(day,parts,ready,capital))}catch{put('dDaily','비교 자료 확인 중')}
@@ -1979,6 +1990,158 @@ function paintFast(parts,day,live,missing,capital=100000,previewCash=capital){
 
 $('mPeriod').onchange=()=>showBudget();
 // D3. Only sealed, independently balanced, same-principal days enter the review.
+function foreignStudy(parts,day,amount,since){
+ const pairs=[],base=[],labels={ewy:[[],[]],sec13:[[],[]],congress:[[],[]]};
+ let skipped=0,quiet=0,unknown=0;
+ const dates=[...new Set(parts.filter(r=>r.day>='2026-12-28'&&r.day>=since&&r.day<=day).map(r=>r.day))].sort();
+ for(const date of dates){
+  const list=parts.filter(r=>r.day===date);
+  if(date===day&&(list.length<2||!list.at(-1).closed))continue;
+  try{
+   if(list.length!==2)throw Error();
+   let cash=amount,ref=amount,n=0,obs=[],last=0;
+   for(const [i,r] of list.entries()){
+    const f=r.desk.foreign,b=r.desk.leaders;
+    if(r.end!==Date.parse(date+(i?'T15:20:00':'T11:15:00')+'+09:00')/1000||
+       !r.closed||r.stale||r.desk.errors||r.rejected?.length||r.fund?.fallback||r.fund?.amount!==amount||r.fund.since!==since||
+       r.asof!==r.desk.sec||r.asof!==b.sec||r.asof!==f.sec||!(r.end-r.asof>0&&r.end-r.asof<=10)||
+       f.day!==date||!f.ready||f.version!=='D4-1'||f.stop||f.error||f.gaps||f.position||f.seed!==cash||
+       b.error||b.gaps||b.position||b.seed!==ref||b.plan.day!==date||b.plan.amount!==amount||b.plan.since!==since||
+       !b.scans||!b.plan.rows.length||f.part!==(i?'pm':'am')||b.part!==f.part||b.plan.rows.some(v=>!b.seen[v.code]||!(f.samples[v.code]?.length>=2)))throw Error();
+    for(const t of b.trades){
+     const g=f.log.find(z=>z.code===t.code&&z.signal===t.signal);
+     if(!g?.flow){unknown++;throw Error()}
+     if(!(g.flow.prev+5<=g.flow.at&&g.flow.at-g.flow.prev<=150&&g.flow.at<=t.signal&&t.signal-g.flow.at<=150)||
+        t.qty!==Math.floor(ref*1000/(1003*t.buy))||Math.floor(t.qty*(1000*t.sell-1003*t.buy)/1000)!==t.pnl)throw Error();
+     ref+=t.pnl;
+     obs.push([g,t]);
+    }
+    for(const t of f.trades){
+     if(!b.trades.some(u=>u.code===t.code&&u.signal===t.signal&&u.entry===t.entry&&u.buy===t.buy)||
+        ![t.buy,t.qty,t.sell,t.pnl,t.fee].every(Number.isSafeInteger)||!(t.qty>0&&t.buy>0&&t.sell>0)||
+        !(last<t.signal&&t.signal<t.entry&&t.entry-t.signal<=3&&t.entry<=t.decision&&t.decision<t.exit&&t.exit<r.end)||
+        !(t.flow.net>0&&t.flow.delta>0&&t.flow.at<=t.signal&&t.signal-t.flow.at<=150)||
+        t.qty!==Math.floor(cash*1000/(1003*t.buy))||Math.floor(t.qty*(1000*t.sell-1003*t.buy)/1000)!==t.pnl||
+        t.qty*(t.sell-t.buy)-t.pnl!==t.fee)throw Error();
+     cash+=t.pnl;n++;last=t.exit;
+    }
+    if(cash!==f.balance||ref!==b.balance||f.n!==n||b.n!==obs.length)throw Error();
+   }
+   for(const [g,t] of obs){
+    const ret=100*t.pnl/(t.qty*t.buy);
+    base.push([g.flow.net>0&&g.flow.delta>0,ret]);
+    for(const k in labels)if(typeof g.labels[k]==='boolean')labels[k][+g.labels[k]].push(ret);
+   }
+   if(n&&obs.length)pairs.push([date,cash-amount,cash-ref]);
+   else quiet++;
+  }catch{skipped++}
+ }
+ labels.flow=[false,true].map(flag=>base.filter(x=>x[0]===flag).map(x=>x[1]));
+ return {verdict:leaderVerdict(pairs,5),labels,quiet,skipped,unknown};
+}
+
+function paintForeign(parts,day,live,amount,missing){
+ const list=parts.filter(r=>r.day===day),last=list.at(-1),a=last?.desk?.foreign,b=last?.desk?.leaders,E=escQ;
+ const note=s=>'<div class="reasonD">'+s+'</div>',small=s=>'<small>'+s+'</small>';
+ if(!a?.day)return note(day<'2026-12-28'?'12월 28일부터 수집 · 이전 날짜는 모의거래를 만들지 않습니다.':
+  a?.error?'D4 확인 보류 · '+E(a.error):'장전 자료·오전 이월 대기');
+ const fresh=live&&!last.closed&&last.sec===a.sec, plan=b?.plan, names=last.desk.names||{};
+ const rows=plan?.rows||[], ok=!missing&&list.length<=2&&list.every((r,i)=>{
+  const f=r.desk?.foreign,z=r.desk?.leaders;
+  return f?.ready&&f.version==='D4-1'&&f.day===day&&f.part===(i?'pm':'am')&&!f.error&&!r.stale&&
+   !r.desk.errors&&!z?.error&&!z?.gaps&&!f.stop&&!f.gaps&&f.sec===z?.sec&&r.fund?.amount===amount&&!r.fund.fallback&&
+   z?.plan?.amount===amount&&z.plan.since===r.fund.since&&f.seed===(i?list[0].desk.foreign.balance:amount)&&
+   (!r.closed||(!f.position&&!z.position&&r.asof===f.sec&&r.end-f.sec>0&&r.end-f.sec<=10&&!r.rejected?.length));
+ });
+ const fmt=x=>Number.isFinite(x)?(x>0?'+':'')+x.toLocaleString('ko-KR')+'주':'—';
+ const pct=x=>(100*x).toFixed(2)+'%',badge=(name,n,v)=>'<div>'+small(name)+'<b>'+n+'</b>'+small(v)+'</div>';
+ const money=x=>x?.n?profitQ(x.balance-amount):'청산 없음';
+ const sub=x=>x?.n?pct(x.balance/amount-1)+' · '+Number(x.n)+'건':'—';
+ const comparable=ok&&a.n&&b.n;
+ let html=note((fresh?'중계':last.closed?'구간 종료':'저장 기준')+' '+tm(a.sec)+' · '+E(a.stop||a.error||(!ok?'정산 검증 보류':a.wait)))+
+ '<div class="metaD">'+badge('D4 실현',money(a),sub(a))+badge('D3 실현',money(b),sub(b))+
+ badge('D4 − D3',comparable?profitQ(a.balance-b.balance):'—',comparable?(a.balance>b.balance&&a.balance<amount?'손실 축소':'실현 기준'):'비교 대기')+'</div>'+
+ small('정산 잔고 '+wonQ(a.balance)+' · 비용 '+wonQ(a.fees)+' · 이익 '+Number(a.wins)+' / '+Number(a.n)+'건 · 조회 오류 '+Number(a.failed)+'건');
+ const h=a.position;
+ if(h)html+=note(E(h.name)+' · '+(h.qty?tm(h.entry)+' 매수 '+wonQ(h.buy)+' × '+Number(h.qty)+'주 · '+(h.decision?'매도 대기':'보유')+
+  (fresh&&a.mark?' · 평가 '+profitQ(a.mark[2]):' · 평가 대기'):'모의매수 대기'));
+ if(ok)html+=leaderChart(list,true,['foreign','leaders'],['D4','D3']);
+ const src=list[0]?.desk?.foreign?.sources||{},et=src.ewy,chg=et?.changes||{},ps=list[0]?.desk?.foreign?.probes||{};
+ html+='<h4>블랙록 · 한국 ETF 보유 변화</h4>';
+ if(!et)html+=small('EWY 자료 미수신 · 편입·증감 판단 보류');
+ else{
+  const ups=Object.keys(chg).filter(c=>chg[c].up).sort((x,y)=>chg[y].bp-chg[x].bp);
+  html+=small('EWY '+E(et.date)+' 기준 · '+Number(et.size||Object.keys(et.rows).length)+'종목 · '+tm(et.seen)+' 확인 · '+
+   (Object.keys(chg).length?E(et.previous)+' 대비 · 수량 동반 증가 '+Number(et.increased??ups.length)+'개':'서로 다른 기준일 두 건 대기'));
+  html+=small('보유 비중 상위 · '+Object.entries(et.rows).sort((a,b)=>b[1][1]-a[1][1]).slice(0,5)
+   .map(([c,v])=>E(names[c]||v[2])+' '+Number(v[1]).toFixed(2)+'%').join(' / '));
+  for(const c of ups.slice(0,5)){
+   const v=chg[c];
+   html+='<div class="evtLine"><b>'+E(names[c]||et.rows[c][2])+'</b> · '+E(c)+' · '+fmt(v.delta)+' · 좌당 '+pct(v.bp/10000)+small(ps[c]?'장중 관측 대상':'장중 감시군 밖')+'</div>';
+  }
+  for(const [c,v] of Object.entries(ps)){
+   html+=note(E(v.name)+' · '+(v.entry?tm(v.entry)+' '+wonQ(v.buy)+' × '+Number(v.qty)+'주':'')+' '+E(v.stage)+
+    (v.gap?' · 시세 공백, 검증 보류':'')+small([1,3,5,10,30].map(m=>m+'분 '+(v.out[m*60]?profitQ(v.out[m*60][2]):'—')).join(' · ')));
+  }
+ }
+ const samples=[1,3,5,10,30].map(m=>{
+  const gains=[];
+  for(const r of parts){
+   const f=r.desk?.foreign,y=f?.sources?.ewy;
+   if(!r.closed||r.stale||r.fund?.amount!==amount||r.fund?.fallback||r.fund?.since!==last.fund?.since||
+      r.desk?.errors||f?.version!=='D4-1'||f.part!=='am'||f.error||f.day!==r.day||f.day>day||
+      !y||r.asof!==f.sec||!(r.end-r.asof>0&&r.end-r.asof<=10))continue;
+   const open=Date.parse(r.day+(r.day==='2027-01-04'?'T10':'T09')+':00:00+09:00')/1000;
+   for(const [c,v] of Object.entries(f.probes)){
+    const z=v.out[m*60];
+    if(!z||v.gap||!y.changes?.[c]?.up||!y.previous||y.previous>=y.date||y.date>=r.day||
+       !(y.seen===v.seen&&v.seen<open&&open<=v.entry&&v.entry<open+60&&z[0]-v.entry>=m*60&&z[0]-v.entry<=m*60+5)||
+       !(v.qty>0&&z[1]>0)||v.qty!==Math.floor(amount*1000/(1003*v.buy))||
+       z[2]!==Math.floor(v.qty*(1000*z[1]-1003*v.buy)/1000))continue;
+    gains.push(z[2]);
+   }
+  }
+  return gains.length?m+'분 '+(100*gains.reduce((s,x)=>s+x,0)/amount/gains.length).toFixed(2)+'% · 이익 '+gains.filter(x=>x>0).length+'/'+gains.length:null;
+ }).filter(Boolean);
+ html+=small('EWY 동반 증가 · 마감된 오전 표본의 비용 후 평균 '+(samples.join(' / ')||'대기'));
+ html+='<h4>외국계 창구 · 순매수 추이</h4>'+small('시세와 별도 주기 · 창구명은 최종 매수자와 다를 수 있습니다.');
+ if(!rows.length)html+=note(plan?'D3 적격 후보 없음':'장전 명단 미확인');
+ for(const r of rows){
+  const c=r.code,x=a.samples[c]||[],y=x.at(-1),z=x.at(-2),q=a.past[c],doc=a.notices[c]||list[0].desk.foreign.notices[c];
+  const valid=y&&z&&y.at-z.at>=5&&y.at-z.at<=150&&a.sec-y.at<=150&&y.at<=a.sec;
+  const brokers=l=>l.map(([n,v])=>E(n)+' '+Number(v).toLocaleString('ko-KR')).join(' · ')||'상위 내 미확인';
+  html+='<div class="evtLine"><b>'+E(r.name)+'</b> · '+(y?fmt(y.net)+' · '+tm(y.at)+' · '+(valid?'직전 대비 '+fmt(y.net-z.net):'변화량 대기·지연'):'거래원 미수신')+
+   (y?small('매수 '+brokers(y.bids)+' / 매도 '+brokers(y.asks)):'')+
+   small(q?'외국인 전일 '+fmt(q.last)+' · 최근 3/5/10일 '+q.sums.map(fmt).join(' / '):'외국인 일별 자료 대기')+
+   (doc&&/^\d{14}$/.test(doc[0])?'<a target="_blank" rel="noopener noreferrer" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo='+doc[0]+'">'+E(doc[2]||'보고자 확인 필요')+' · 대량보유 원문</a>':'')+'</div>';
+ }
+ for(const t of list.flatMap(r=>r.desk?.foreign?.trades||[]).reverse()){
+  html+=note(E(t.name)+' · '+tm(t.entry)+' '+wonQ(t.buy)+' → '+tm(t.exit)+' '+wonQ(t.sell)+' · '+Number(t.qty)+'주 · '+profitQ(t.pnl)+
+    small('신호 '+tm(t.signal)+' · 순매수 증가 '+fmt(t.flow.delta)+' · '+E(t.why)));
+ }
+ for(const g of a.log.slice(-3).reverse())html+=small(tm(g.signal)+' '+E(names[g.code]||g.code)+' · '+E(g.why)+' ');
+ const filings=Object.assign({},...list.map(x=>x.desk?.foreign?.managers||{}));
+ for(const [id,[name,manager,at]] of Object.entries(filings)){
+  if(/^\d{14}$/.test(id))html+=note('<a target="_blank" rel="noopener noreferrer" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo='+id+'">'+E(name)+' · '+E(manager)+' 대량보유 보고</a>'+small(tm(at)+' 수집 · 증감은 원문 확인'));
+ }
+ html+='<h4>미국 공개자료 · 미국 주식 기준</h4>'+small('블랙록 13F 주식 수 증감 '+(src.sec13?'2→3분기':'미수신')+' · 미 의회 최근 30일 주식 매수/매도 신고 '+(src.congress?'건수':'미수신'));
+ if(src.sec13||src.congress)for(const k of ['MU','NVDA','AMD','AVGO','TSLA']){
+  html+='<div class="evtLine">'+k+' · '+fmt(src.sec13?.delta?.[k])+' · '+(src.congress?.counts?.[k]?.map(Number).join(' / ')||'—')+'</div>';
+ }
+ if(plan){
+  const study=foreignStudy(parts,day,amount,plan.since),v=study.verdict;
+  html+='<h4>동일 원금 검증 · '+E(missing?'자료 보류':v.result)+'</h4>'+
+   small('양쪽 매매 '+v.days+'일 · 한쪽 이상 무거래 '+study.quiet+'일 제외 · 불완전 '+study.skipped+'일 제외 · 5일 이상부터 판정')+
+   small('같은 D3 거래의 비용 후 평균 수익률 · 조건 충족 / 미충족 · 미확인은 제외');
+  for(const [k,name] of Object.entries({flow:'창구 순매수 증가',ewy:'EWY 수량 동반 증가',sec13:'미국 연계주 13F 증가',congress:'미국 연계주 의회 매수 우세'})){
+   const avg=l=>l.length?(l.reduce((s,x)=>s+x,0)/l.length).toFixed(2)+'% ('+l.length+'건)':'—';
+   const [no,yes]=study.labels[k];
+   html+='<div class="evtLine">'+name+' · '+avg(yes)+' / '+avg(no)+'</div>';
+  }
+ }
+ return html;
+}
+
 function leaderReview(parts,day,amount,since){
  const dates=new Map(), paired=[], groups={'미국':[],'국내':[],'개별':[]};
  let skipped=0,complete=0,empty=0,unmatched=0;
@@ -2059,8 +2222,8 @@ function leaderVerdict(rows,min){
   return {days:days.length,n:rows.length,net:total(rows,1),delta:total(rows,2),result};
  }
 
-function leaderChart(rows,baseline){
- const curves=['leaders','edge'].map(k=>rows.flatMap(r=>r.desk?.[k]?.trades||[]));
+function leaderChart(rows,baseline,keys=['leaders','edge'],names=['D3','D2']){
+ const curves=keys.map(k=>rows.flatMap(r=>r.desk?.[k]?.trades||[]));
  if(!baseline)curves[1]=[];
  if(!curves.some(a=>a.length))return '';
  const start=Date.parse(rows[0].day+(rows[0].day==='2027-01-04'?'T10':'T09')+':00:00+09:00')/1000;
@@ -2069,7 +2232,7 @@ function leaderChart(rows,baseline){
  const peak=Math.max(1,...lines.flatMap(a=>a.map(t=>Math.abs(t[1]))));
  const x=t=>Math.max(2,Math.min(318,2+316*(t-start)/Math.max(1,stop-start))).toFixed(2);
  const paths=lines.map((a,i)=>a.length?'<path stroke="'+(i?'#c7a1ff':'#51e5c0')+'" stroke-width="2" fill="none" d="M2 42'+a.map(([t,p])=>' H'+x(t)+' V'+(42-36*p/peak).toFixed(2)).join('')+' H318"/>':'').join('');
- return '<div style="margin-top:10px"><small>누적 실현손익 · <span style="color:#51e5c0">D3</span>'+(curves[1].length?' / <span style="color:#c7a1ff">D2</span>':'')+' · 중심 0원 · 범위 ±'+wonQ(peak)+'</small>'+
+ return '<div style="margin-top:10px"><small>누적 실현손익 · <span style="color:#51e5c0">'+names[0]+'</span>'+(curves[1].length?' / <span style="color:#c7a1ff">'+names[1]+'</span>':'')+' · 중심 0원 · 범위 ±'+wonQ(peak)+'</small>'+
  '<svg style="display:block;width:100%;max-height:140px" role="img" aria-label="청산 시점별 손익" viewBox="0 0 320 84"><path stroke="#426077" stroke-dasharray="3 4" d="M2 42H318"/>'+paths+'</svg>'+
  '<div class="flex"><small>'+tm(start)+'</small><small>'+tm(stop)+'</small></div></div>';
 }

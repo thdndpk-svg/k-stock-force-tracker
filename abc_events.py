@@ -186,6 +186,13 @@ def dated(raw,day):
         name,title=anchor(cells[1]),anchor(cells[2])
         if not name or not title:continue
         e=filing('전일공시',name,title,ident[1],at(day,clock[1]+clock[2]+'00') if clock else 0)
+        if e and len(cells)>3 and '대량보유' in title.replace(' ',''):
+            # Only retain recognized corporate filers, never personal names.
+            filer=re.sub(r'[^a-z가-힣]','',anchor(cells[3]).lower())
+            for label,aliases in (('BlackRock',('blackrock','블랙록','블랙락')),
+                                  ('Vanguard',('vanguard','뱅가드','더뱅가드')),
+                                  ('Fidelity',('fidelity','피델리티')),('JPMorgan',('jpmorgan','제이피모건'))):
+                if filer.startswith(aliases):e['manager']=label
         if e:rows.append(e)
     if not rows:
         print('DART list shape',len(raw),len(re.findall(r'<tr\b',page,re.I)),

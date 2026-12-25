@@ -16,6 +16,7 @@ from abc_learning import Experiment
 import abc_daily
 from abc_edge import Edge
 from abc_leaders import Leaders
+import abc_foreign
 from abc_evolve import Evolution
 from datetime import datetime
 
@@ -396,6 +397,7 @@ class Desk:
         self.core=set(names)
         self.edge=Edge(part,self.capital,end)
         self.leaders=Leaders(start,end,part,self.capital)
+        self.foreign=abc_foreign.Foreign(start,end,part,self.capital)
         self.radar=radar
         self.archive=radar.archive if radar else {}
         self.event_index=events.index(self.archive)
@@ -526,6 +528,7 @@ class Desk:
         if self.kfund and self.part=='pm':
             self.edge.call('carry',datetime.fromtimestamp(self.end,events.KST).date().isoformat(),self.kfund,record)
             self.leaders.call('carry',datetime.fromtimestamp(self.end,events.KST).date().isoformat(),self.kfund,record)
+            self.foreign.call('carry',datetime.fromtimestamp(self.end,events.KST).date().isoformat(),self.kfund,record)
         a=record.get('desk',{}).get('accounts',{})
         for k,account in [*self.books.items(),('D5000000',self.large)]:
             if account is None or account.base is not None:continue
@@ -542,6 +545,7 @@ class Desk:
         self.catalyst_call('reset')
         self.edge.call('reset')
         self.leaders.call('reset')
+        self.foreign.call('reset')
         self.breakout_call('reset')
         for ledger in self.engulf.minute.values():ledger.reset()
         self.discovery.mark=None
@@ -580,6 +584,7 @@ class Desk:
         self.catalyst_call('tick',self,c,t,p,v,flow,q)
         self.edge.call('tick',self,c,t,p,flow,q)
         self.leaders.call('tick',self,c,t,p,flow,q)
+        self.foreign.call('tick',self,c,t,p,flow,q)
 
     def sample(self,t,tape):
         self.kfund=getattr(tape,'fund',None)
@@ -626,6 +631,7 @@ class Desk:
         self.catalyst_call('sample',self,t)
         self.edge.call('sample',self,t)
         self.leaders.call('sample',self,t)
+        self.foreign.call('sample',self,t)
         self.discovery_call('scan',t)
         self.wave_call('sample',t)
         self.learning.call('sample',self,t)
@@ -665,6 +671,8 @@ class Desk:
         except Exception:data['edge']={'error':'snapshot'}
         try:data['leaders']=self.leaders.view(now,full)
         except Exception:data['leaders']={'error':'snapshot'}
+        try:data['foreign']=self.foreign.view(now,full)
+        except Exception:data['foreign']={'error':'snapshot'}
         if full:data['eventChanges']=self.timeline[-100:]
         if not self.radar and self.brief:data['brief']=self.brief
         if full and self.part=='am':
@@ -782,6 +790,7 @@ def previous(day):
 async def load_session(d,day,days):
     if hasattr(d,'leaders'):
         d.leaders.call('freeze',d,day,int(time.time()),days)
+    if hasattr(d,'foreign'):d.foreign.call('freeze',d,day,int(time.time()),days)
     tasks=[_load_base(d,day,days),d.learning.load(day,days,d,Account),abc_daily.prepare(d,day,days)]
     if d.breakout and d.kfund:tasks.append(abc_breakout.carry_later(d,day,days))
     await asyncio.gather(*tasks)
@@ -909,4 +918,7 @@ async def scan_break(d,client,days):
         except Exception:
             d.engulf.daily.disabled=True
             d.engulf.daily.state='일봉 검사 중단 · 확인 필요'
+    if hasattr(d,'foreign'):
+        try:await abc_foreign.poll(d,client,min(until,d.end-10))
+        except Exception:d.foreign.stop='거래원 자료 확인 필요'
     await asyncio.sleep(max(0,until-time.time()))
