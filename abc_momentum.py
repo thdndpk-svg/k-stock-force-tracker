@@ -18,6 +18,7 @@ from abc_edge import Edge
 from abc_leaders import Leaders
 import abc_foreign
 import abc_sector
+import abc_solo
 from abc_evolve import Evolution
 from datetime import datetime
 
@@ -396,6 +397,7 @@ class Desk:
         self.open_time=start if part=='am' else start-3600
         self.names=dict(names)
         self.core=set(names)
+        self.solo=abc_solo.Solo(start,end,part,self.capital)
         self.edge=Edge(part,self.capital,end)
         self.leaders=Leaders(start,end,part,self.capital)
         self.foreign=abc_foreign.Foreign(start,end,part,self.capital)
@@ -526,6 +528,7 @@ class Desk:
         if not record.get('closed'):return False
         fund=record.get('fund',{})
         if fund.get('fallback') or fund.get('amount',self.capital)!=self.capital:return False
+        self.solo.call('restore',record,self.kfund)
         self.catalyst_call('carry',record,self.kfund)
         if self.kfund and self.part=='pm':
             self.edge.call('carry',datetime.fromtimestamp(self.end,events.KST).date().isoformat(),self.kfund,record)
@@ -541,6 +544,7 @@ class Desk:
         return bool(a)
 
     def reset(self):
+        self.solo.call('reset')
         self.paper_call('reset')
         self.wave.reset()
         self.learning.call('reset')
@@ -573,6 +577,7 @@ class Desk:
     def trade(self,c,t,p,v,flow,q):
         if c not in self.tapes:return
         if not self.tapes[c].ingest(t,p,v,flow,q,self.open_time,self.history.get(c,[])):return
+        self.solo.call('tick',c,t,q,flow)
         if self.large and c in self.large.pool:self.large.tick(c,t,p,v,flow)
         for a in self.books.values():a.trade(c,t,p,flow,q)
         self.paper_call('trade',c,t,p,flow,q)
@@ -593,6 +598,7 @@ class Desk:
 
     def sample(self,t,tape):
         self.kfund=getattr(tape,'fund',None)
+        self.solo.call('step',self,t)
         self.breakout_call('sample',t)
         for ledger in self.engulf.minute.values():ledger.sample(t)
         if self.large:
@@ -681,6 +687,7 @@ class Desk:
         except Exception:data['foreign']={'error':'snapshot'}
         try:data['sector']=self.sector.view(now,full)
         except Exception:data['sector']={'error':'snapshot'}
+        if self.solo.active:data['solo']=self.solo.call('view',now,full) or dict(error=True)
         if full:data['eventChanges']=self.timeline[-100:]
         if not self.radar and self.brief:data['brief']=self.brief
         if full and self.part=='am':

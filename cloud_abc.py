@@ -700,6 +700,11 @@ async def session(day,part):
     if fund.get('fallback'):desk.breakout.state='원금 확인 보류'
     try:desk.refresh_events(datetime.now(KST),DAYS,early)
     except Exception:desk.errors+=1
+    if part=='am':
+        observations=None
+        if m_task.done() and not m_task.cancelled() and not m_task.exception():
+            observations=m_task.result()
+        desk.solo.call('freeze',desk,previous,int(time.time()),observations)
     try:
         opening=window(day,'am')[0]
         desk.catalyst=abc_catalyst.Catalyst(day,part,opening,end,capital)
