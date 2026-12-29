@@ -390,6 +390,53 @@ class Discovery(Account):
                     candidates=self.candidates if full else self.candidates[:5])
 
 
+class FirstDiscovery(Discovery):
+    """Independent I control. Count actual fills, never cancelled signals."""
+    def __init__(self,end,capital):
+        super().__init__(end,capital)
+        self.filled=set()
+        self.excluded=set()
+        self.quote_gap=False
+
+    def check(self,d,c,t,x,stamp,entry=False):
+        why=super().check(d,c,t,x,stamp,entry)
+        if why=='조건 충족' and c in self.filled:
+            if not self.position and t+65<self.end:
+                self.excluded.add(c)
+            return '구간 내 매수 이력'
+        return why
+
+    def tick(self,d,c,t,p,flow,q):
+        super().tick(d,c,t,p,flow,q)
+        if self.position and self.position.get('qty'):
+            self.filled.add(self.position['code'])
+
+    def scan(self,d,t):
+        if self.position and self.position['code'] not in d.tapes:
+            self.quote_gap=True
+        super().scan(d,t)
+
+    def reset(self,d):
+        self.mark=None
+        self.weak=0
+        if self.position:
+            if self.position.get('qty'):self.quote_gap=True
+            else:self.cancel('시세 재연결')
+
+    def call(self,method,d,*args):
+        if self.error:return
+        try:getattr(self,method)(d,*args)
+        except Exception as exc:self.error=type(exc).__name__
+
+    def report(self,now,full,part):
+        result=account_data(self,now,full)
+        if not full:
+            result.pop('trace',None)
+            result.pop('trades',None)
+        return dict(result,version='I-first-v1',part=part,error=self.error,
+                    quoteGap=self.quote_gap,excludedCodes=sorted(self.excluded))
+
+
 class Desk:
     def __init__(self,start,end,part,names,radar,capital=None):
         self.capital=capital or 100000
@@ -433,6 +480,7 @@ class Desk:
         self.movers=[]
         self.pick_risks=set()
         self.discovery=Discovery(end,self.capital)
+        self.first_only=FirstDiscovery(end,self.capital)
         self.wave=Wave(start,end,part,capital=self.capital)
         self.learning=Experiment(Discovery(end,self.capital),Wave(start,end,part,capital=self.capital))
         self.evolution=Evolution(start,end,part,self.capital)
@@ -547,6 +595,7 @@ class Desk:
         self.solo.call('reset')
         self.paper_call('reset')
         self.wave.reset()
+        self.first_only.call('reset',self)
         self.learning.call('reset')
         self.evolution.call('reset')
         self.catalyst_call('reset')
@@ -582,6 +631,7 @@ class Desk:
         for a in self.books.values():a.trade(c,t,p,flow,q)
         self.paper_call('trade',c,t,p,flow,q)
         self.discovery_call('tick',c,t,p,flow,q)
+        self.first_only.call('tick',self,c,t,p,flow,q)
         self.wave_call('tick',c,t,p,flow,q)
         self.learning.call('tick',self,c,t,p,flow,q)
         self.evolution.call('tick',self,c,t,p,flow,q)
@@ -645,6 +695,7 @@ class Desk:
         self.foreign.call('sample',self,t)
         self.sector.call('sample',self,t)
         self.discovery_call('scan',t)
+        self.first_only.call('scan',self,t)
         self.wave_call('sample',t)
         self.learning.call('sample',self,t)
         self.evolution.call('sample',self,t,tape)
@@ -669,6 +720,8 @@ class Desk:
                 data['preopen'] = {'reason':'모의 비교 자료 오류'}
         data['wave']=self.wave.view(now,full)
         data['discovery']=dict(self.discovery.snapshot(now,full),part=self.part)
+        try:data['firstOnly']=self.first_only.report(now,full,self.part)
+        except Exception:data['firstOnly']={'error':'snapshot'}
         try:data['learning']=self.learning.view(full)
         except Exception:data['learning']={'error':'snapshot'}
         try:data['evolution']=self.evolution.view(now,full,account_data)

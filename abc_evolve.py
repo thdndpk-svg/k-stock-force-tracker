@@ -188,8 +188,12 @@ class Evolution:
         except Exception as exc:self.error=type(exc).__name__
 
     def prepare(self,d,records,now,account):
-        if self.frozen is not None:return
-        if self.last is not None or now>=self.start:
+        if self.frozen is not None or self.late:return
+        # PM starts after the AM job. Never switch after a 121-point pair
+        # window, a benchmark fill, or a challenger signal. AM stays strict.
+        warm=(self.part=='pm' and d.learning.pm_warmup(now) and not self.ready
+              and not any(self.trials) and not (self.base and self.base.rows))
+        if (self.last is not None or now>=self.start) and not warm:
             self.late=True
             return
         hsets=[]
