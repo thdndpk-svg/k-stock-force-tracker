@@ -220,12 +220,24 @@ def restore_alerts(day,part,days,request,repo,branch,fund=None):
             path=f'/repos/{repo}/contents/abc-budget-{d}-{half}.json?ref={branch}'
             old=request('api.github.com',path,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN']},method='GET')
             if not old:
+                # Notifications remained paused throughout this late session.
+                if d=='2026-12-29' and half=='am' and day>d and fund and fund.get('since')=='2026-12-23':
+                    paused='2026-12-29'
+                    continue
                 # Only the verified late start. Require the exact archived
                 # afternoon tape and settled cash before resuming next day.
                 if d=='2026-12-22' and half=='am' and day>d:
                     paused=True
                     continue
                 raise ValueError('missing paper history')
+            if paused=='2026-12-29':
+                if (half!='pm' or d!=paused or old.get('sha')!='3fc4681f6fb84d312d772dd4634d1f63c4d0657a'):
+                    raise ValueError('unverified paused session')
+                tape=json.loads(base64.b64decode(old['content']))
+                if not tape.get('closed') or tape.get('fund')!=fund or tape.get('asof')!=1798525199:
+                    raise ValueError('invalid paused session')
+                paused=False
+                continue  # never replay archived signals as trades
             if paused:
                 if (old.get('sha')!='d779d14574dd3a14332dcf1d2025012d6278698a'
                         or any(v!=100000 for v in alerts.start.values())):

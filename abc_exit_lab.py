@@ -171,6 +171,21 @@ def seed_for(book,day,part,days,fund=None):
     d,slot=(day,'am') if part=='pm' else (days[i-1],'pm')
     prev=book.get(d,{}).get('parts',{}).get(slot,{})
     if fund and prev.get('data',{}).get('fund')!=fund:return {}
+    # Run 52433598157 missed AM. No lab accounts ran in PM. Keep the
+    # gap open and only resume the next session from verified settled cash.
+    if (part=='am' and day=='2026-12-30' and d=='2026-12-29' and fund
+            and fund.get('since')=='2026-12-23' and not book[d].get('closed')
+            and set(book[d]['parts'])=={'pm'} and prev.get('closed')
+            and prev['data'].get('last_tick')==1798525199
+            and prev['data'].get('received')==322192
+            and prev['data'].get('lab15',{}).get('accounts')=={}
+            and prev['data']['lab15'].get('errors')==0):
+        settled=book.get('2026-12-28',{})
+        prev=settled.get('parts',{}).get('pm',{})
+        if not settled.get('closed') or prev.get('data',{}).get('fund')!=fund:return {}
+        rows=prev['data'].get('lab15',{}).get('accounts',{})
+        if set(rows)!=set(KEYS) or any(a.get('held') or not isinstance(a.get('balance'),int)
+                                      or a['balance']<=0 for a in rows.values()):return {}
     # Run 50968396862 started after noon. No AM session or PM accounts
     # existed. Resume only the next opening from the last settled cash.
     # Never create a 22nd ledger or infer trades for unobserved time.

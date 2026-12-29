@@ -1589,6 +1589,13 @@ function resumedCash(day,all,capital,record,pm){
   pm?.closed&&!pm.stale&&pm.asof===1797920399&&pm.rows?.length===25&&
   pm.rows.every(r=>r[3]&&Number.isSafeInteger(r[4])&&r[4]>capital*1000);
 }
+function pausedDecember29(day,all,since,rec,pm){
+ const p=rec?.parts?.pm,t=p?.data;
+ return day>'2026-12-29'&&!all&&since==='2026-12-23'&&rec?.closed===false&&!rec.parts?.am&&
+  p?.closed&&t?.received===322192&&t.last_tick===1798525199&&t.lab15?.errors===0&&
+  t.lab15.accounts&&Object.keys(t.lab15.accounts).length===0&&pm?.closed&&!pm.stale&&
+  pm.asof===1798525199&&pm.rows?.length===13;
+}
 function budgetKeys(){
  const end=$('qday').value;
  const since=dayFund(end)?.since;
@@ -2815,16 +2822,17 @@ function showBudget(){
  const record=parts.findLast(x=>x.day===day);
  deskCash=fund?.amount||record?.fund?.amount||record?.desk?.capital||(day&&day<'2026-12-23'?100000:amount);
  const resume=!since&&resumedCash(day,all,amount,book['2026-12-22'],budgetCache.get('2026-12-22-pm'));
+ const paused29=pausedDecember29(day,all,since,book['2026-12-29'],budgetCache.get('2026-12-29-pm'));
  const missing=parts.length!==keys.length||parts.some(x=>x.stale||since&&(x.fund?.since!==since||x.fund?.amount!==deskCash||x.fund?.fallback))||
   keys.some(key=>book[key.slice(0,10)].parts[key.slice(-2)].closed&&!budgetCache.get(key)?.closed)||
-  Object.keys(book).some(d=>d<=day&&(!since||d>=since)&&!(resume&&d==='2026-12-22')&&(!book[d].parts?.am||d<day&&!book[d].closed))||
+  Object.keys(book).some(d=>d<=day&&(!since||d>=since)&&!(resume&&d==='2026-12-22')&&!(paused29&&d==='2026-12-29')&&(!book[d].parts?.am||d<day&&!book[d].closed))||
   !!current()&&(!keys.length||historyGap(day,since));
  const partial=missing&&!since&&day==='2026-12-22'&&!all&&record?.closed&&!record.stale&&!book[day]?.parts?.am;
  const enabled=!!keys.length&&(!missing||partial);
  const source=live?'● 실시간 '+tm(livePaper.sec):streamed?'연결 대기 · 마지막 수신 '+tm(livePaper.sec):'저장 기록 기준';
  $('budgetState').style.color=live&&!missing?'#5ae6b7':'#ffc97e';
  const status=fund?.fallback?'원금 조회 실패 · 정산 보류':partial?'오전 누락 · 오후만 재계산 · 정산 미확정':missing?'기록 일부 미수신 · 정산 보류':enabled?(all?'누적':'당일')+' · '+m+'분 보유 · '+source:'첫 체결 기록 대기';
- $('budgetState').textContent=(amount===deskCash&&since?'ABC · '+since+'부터':'ABC 미리보기')+' · 전략별 '+wonQ(amount)+' · '+status+(resume&&!missing?' · 12/22 오전 누락, 직전 정산금 이월':'');
+ $('budgetState').textContent=(amount===deskCash&&since?'ABC · '+since+'부터':'ABC 미리보기')+' · 전략별 '+wonQ(amount)+' · '+status+(paused29&&!missing?' · 12/29 계좌 중단, 12/28 정산금 이월 · 누적 보류':'')+(resume&&!missing?' · 12/22 오전 누락, 직전 정산금 이월':'');
  try{paintSolo(parts,day,live,deskCash,all)}catch{
   $('soloClock').textContent='표시 보류';$('soloInfo').textContent='기법별 자료 확인 필요';
   for(const id of ['soloInfo','soloList'])$(id)._content=null;
@@ -2847,7 +2855,7 @@ function showBudget(){
  try{paintFast(parts,day,live,missing,deskCash,amount)}catch{$('fastStamp').textContent='급등주 자료 확인 필요';$('fastPosition').textContent='표시 보류'}
  const accts={};
  $('budgetCards').innerHTML=ks.map((k,i)=>{
-  const a=accts[k]=runAccount(enabled?(partial?[record]:parts):[],k,m,all?'':day);
+  const a=accts[k]=runAccount(enabled?(partial?[record]:paused29?parts.filter(x=>x.day!=='2026-12-29'):parts):[],k,m,all?'':day);
   const h=a.holding;
   const floating=h?(live&&h.day===livePaper.day?h.mark:null):0;
   const total=floating==null?null:a.pnl+floating;
