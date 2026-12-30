@@ -101,6 +101,53 @@ class SeparateMethods(TestCase):
         snap=json.loads(zlib.decompress(base64.b64decode(e.budget.frame(START+5,{})['deskZ'])))
         self.assertEqual(snap['solo']['accounts']['N1']['n'],1)
 
+    def test_solo_hold_survives_rotation_and_reconnect(self):
+        from abc_momentum import PRICE
+        for key in RULES:
+            with self.subTest(key=key):
+                _,d,books=setup()
+                code='450080'
+                d.ranking=[dict(code=code,name='가상종목')]
+                self.assertEqual(d.change(PRICE,START),(code,'1'))
+                d.ack(PRICE,code,True,START)
+                d.ranking=[dict(code='111111',name='후속종목')]
+                a=books[key]
+                a.position=dict(code=code,signal=START+239)
+                self.assertIsNone(d.change(PRICE,START+240))
+                a.position.update(qty=1,entry=START+241,buy=10000,high=9990)
+                self.assertIsNone(d.change(PRICE,START+242))
+                d.reset()
+                self.assertEqual(d.change(PRICE,START+243),(code,'1'))
+                d.ack(PRICE,code,True,START+243)
+                a.position.update(decision=START+500,why='구간 종료')
+                self.assertIsNone(d.change(PRICE,START+501))
+                a.tick(START+502,(10000,10000,10000,9990),FLOW,False)
+                self.assertIsNone(a.position)
+                self.assertEqual(d.change(PRICE,START+503),(code,'2'))
+
+    def test_deadlines_without_quotes_never_fabricate_exit(self):
+        for key,seconds in [('R1',300),('P1',1800),('F1',600),('N1',180),('S1',30)]:
+            with self.subTest(key=key):
+                _,d,books=setup()
+                a=books[key]
+                a.position=dict(code=CODE,signal=START,qty=1,entry=START+1,buy=10000,high=9990)
+                due=START+1+seconds
+                a.step(d,due-1,{},set())
+                self.assertNotIn('decision',a.position)
+                a.step(d,due,{},set())
+                self.assertEqual(a.position.get('decision'),due)
+                self.assertEqual(a.gaps,2)
+                self.assertFalse(a.trades)
+                self.assertEqual(a.balance,100000)
+                quote=(10000,10000,10000,9990)
+                a.tick(due,quote,FLOW,False)
+                a.tick(due+1,quote,(*FLOW[:4],0),False)
+                self.assertFalse(a.trades)
+                a.tick(due+2,quote,FLOW,False)
+                self.assertEqual(a.trades[0]['exit'],due+2)
+                self.assertEqual(a.balance,99960)
+                self.assertIsNone(a.position)
+
     def test_price_and_flow_do_not_need_events_or_each_other(self):
         e,d,a=setup()
         for i in range(60):

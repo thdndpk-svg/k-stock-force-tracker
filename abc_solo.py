@@ -149,7 +149,7 @@ class News(Publication):
             return e['codes'][0], e['catalyst']
 
     def sell(self, x, t, tick):
-        if tick[4][3]*1000 <= x['buy']*993:
+        if tick is not None and tick[4][3]*1000 <= x['buy']*993:
             return '뉴스 반응 약화'
         if t >= x['entry'] + 180:
             return '뉴스 후 3분'
@@ -177,11 +177,12 @@ class Scalp(Method):
             return c, f'5초 매수 {ratio:.0%} · {buy}/{buy+sell}건', str(t)
 
     def sell(self, x, t, tick):
-        bid = tick[4][3]
-        if bid*1000 >= x['buy']*1008:
-            return '단타 목표'
-        if bid*1000 <= x['buy']*996:
-            return '단타 손절'
+        if tick is not None:
+            bid = tick[4][3]
+            if bid*1000 >= x['buy']*1008:
+                return '단타 목표'
+            if bid*1000 <= x['buy']*996:
+                return '단타 손절'
         if t >= x['entry']+30:
             return '30초 종료'
 
@@ -211,11 +212,12 @@ class Surge(Method):
             return c, f'{high:,}원 돌파 · 10초 +{100*(ratio-1):.2f}% · 거래량 {vol:.1f}배', str(t)
 
     def sell(self, x, t, tick):
-        bid = tick[4][3]
-        if bid*1000 <= x['buy']*990:
-            return '돌파 실패'
-        if bid*1000 <= x['high']*994:
-            return '고점 이탈'
+        if tick is not None:
+            bid = tick[4][3]
+            if bid*1000 <= x['buy']*990:
+                return '돌파 실패'
+            if bid*1000 <= x['high']*994:
+                return '고점 이탈'
         if t >= x['entry']+300:
             return '5분 종료'
 
@@ -316,8 +318,9 @@ class Ledger:
                     self.gaps += 1
             if 'decision' not in x:
                 why = '구간 종료' if t >= d.end-20 else '위험 공시' if c in blocked else None
-                if not why and c in rows:
-                    why = self.rule.sell(x,t,rows[c])
+                # A deadline can trigger without a quote. Only tick() can fill it.
+                if not why:
+                    why = self.rule.sell(x,t,rows.get(c))
                 if why:
                     x.update(decision=t, why=why)
                     self.wait = '후속 매도 호가 대기'

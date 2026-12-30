@@ -18,6 +18,11 @@ VERSION = 'D6-1'
 KEYS = 'ABCDEFG'
 MAX_SALES = 12
 TTL = 180
+REVISION = '2027-01-04'
+
+
+def version(day):
+    return 'D6-2' if day>=REVISION else VERSION
 
 
 def stock(code, name):
@@ -98,7 +103,7 @@ def sealed(record, day, part, fund):
     end = session_end(day, part)
     if (record.get('closed') is not True or record['end'] != end or desk['errors']
             or not end-10 <= record['asof'] == desk['sec'] == x['sec'] <= end
-            or x['version'] != VERSION or x['day'] != day or x['part'] != part
+            or x['version'] != version(day) or x['day'] != day or x['part'] != part
             or x['error'] or not x['ready'] or record['fund'].get('fallback') or fund.get('fallback')
             or any(record['fund'][k]!=fund[k] or x[k]!=fund[k] for k in ('amount','since'))):
         raise ValueError('incomplete')
@@ -134,6 +139,8 @@ class Sector:
         self.start,self.end,self.part,self.amount = start,end,part,amount
         self.day = datetime.fromtimestamp(end,KST).date().isoformat()
         self.open = opening(self.day)
+        self.v2 = self.day>=REVISION
+        self.extra = set()
         self.accounts = {k:account(amount) for k in KEYS}
         self.ready = False
         self.error = self.since = self.next_day = ''
@@ -228,7 +235,7 @@ class Sector:
     def cancel(a,why):
         a.update(position=None,wait=why,cancelled=a['cancelled']+1,notice=why)
 
-    def manage(self,k,a,t,bid,depth):
+    def manage(self,k,a,t,bid,depth,avg=None):
         h = a['position']
         if t<=h['entry'] or (h.get('seen') and t<h['seen']):
             return
@@ -250,6 +257,21 @@ class Sector:
         why = ('손절' if bid<=h['buy']-h['risk'] else '목표' if bid>=h['buy']+2*h['risk']
                else '고점 이탈' if h['high']>=h['buy']+h['risk'] and (h['high']-bid)*2>=h['risk']
                else '')
+        if self.v2 and why!='손절':
+            # Each independent book exits on loss of its own setup. Absence
+            # from a sampled supply ranking is not evidence of net selling.
+            if k=='A' and bid<h['facts']['bottom']:
+                why='대장주 기준 저점 이탈'
+            elif k=='B' and bid<h['line']:
+                why='20일 고가 재이탈'
+            elif k=='C' and bid<max(h['line'],h['facts']['low']):
+                why='눌림 지지 이탈'
+            elif k=='D' and avg and bid<avg:
+                why='거래량 가중평균가 이탈'
+            elif k=='E' and why=='목표':
+                why=''
+            elif k=='F' and bid>=h['facts']['high']:
+                why='직전 파동 고점 회복'
         if why:
             h.update(decision=t,why=why)
 
@@ -263,12 +285,16 @@ class Sector:
                 continue
             ask,bid = q[2:4]
             if h.get('qty'):
-                self.manage(k,a,t,bid,flow[4])
+                self.manage(k,a,t,bid,flow[4],q[0])
                 continue
             qty = a['balance']*1000//(ask*1003)
             if (t-h['signal']>3 or ask*10000>bid*10015 or ask>h['trigger']*1.006 or
                     p<q[0] or reason(d,c,t)[0]=='제외' or not qty or qty>flow[3]
-                    or (k=='B' and bid<h['line'])):
+                    or ((k=='B' or self.v2 and k=='C') and bid<h['line'])
+                    or self.v2 and k=='C' and bid<h['facts']['low']
+                    or self.v2 and k in ('C','D') and (c not in self.joint or not 0<=t-self.flow_time<=TTL)
+                    or self.v2 and k=='A' and (c not in self.top or not 0<=t-self.rank_time<=TTL)
+                    or self.v2 and k=='F' and ask>=h['facts']['high']):
                 self.cancel(a,'가격·잔량·위험 재확인 탈락')
                 continue
             risk=max(math.ceil(ask*.005),min(math.ceil(ask*.015),ask-h['facts']['bottom']))
@@ -289,12 +315,14 @@ class Sector:
             self.highs={c:int(x['levels']['20일 고가']) for c,x in getattr(d.breakout,'leader_levels',{}).items()
                         if x and x.get('date')==self.prior and x['levels'].get('20일 고가',0)>0}
         self.cover=self.bars=0
-        for c in sorted(d.core):
+        watched=(set(d.tapes)-d.paused) if self.v2 else d.core
+        for c in sorted(watched):
             if not stock(c,d.names[c]) or c not in d.tapes:
                 continue
             tape=d.tapes[c]
             if tape.last and 0<=t-tape.last[0]<=2:
                 self.cover+=1
+                if c not in d.core:self.extra.add(c)
                 self.bars+=bool(self.highs.get(c))
             f=features(tape,t)
             if f and d.catalyst is not None:
@@ -312,6 +340,7 @@ class Sector:
                 continue
             if self.cover and (k!='A' or t>=self.open+1800 and 0<=t-self.rank_time<=TTL
                     ) and (k!='B' or self.bars) and (k!='D' or 0<=t-self.flow_time<=TTL
+                    ) and (not self.v2 or k!='C' or self.bars and 0<=t-self.flow_time<=TTL
                     ) and (k!='E' or evidence
                     ) and (k!='G' or self.part=='pm' and self.end-600<=t<self.end-120):
                 a['samples']+=1
@@ -350,22 +379,23 @@ class Sector:
             if k=='A' and not self.top:
                 a['wait']='주도 업종 미충족'
                 continue
-            if k=='A' and not d.core.intersection(self.top):
+            if k=='A' and not watched.intersection(self.top):
                 a['wait']='대장주 실시간 수집 밖'
                 continue
             if k=='E' and not evidence:
                 a['wait']='미국·공시 자료 대기'
                 continue
-            if k=='D' and not 0<=t-self.flow_time<=TTL:
+            needs_flow=k=='D' or self.v2 and k=='C'
+            if needs_flow and not 0<=t-self.flow_time<=TTL:
                 a['wait']='동반 수급 미확인'
                 continue
-            if k=='D' and not self.joint:
+            if needs_flow and not self.joint:
                 a['wait']='동반 순매수 종목 없음'
                 continue
-            if k=='D' and not d.core.intersection(self.joint):
+            if needs_flow and not watched.intersection(self.joint):
                 a['wait']='동반 순매수 수집 밖'
                 continue
-            if k=='B' and not self.bars:
+            if (k=='B' or self.v2 and k=='C') and not self.bars:
                 a['wait']='20일 고가 자료 대기'
                 continue
             a['wait']='개별 조건 대기' if candidates else '유동성·매수세 대기'
@@ -383,6 +413,11 @@ class Sector:
                     extra=dict(line=line)
                 elif k=='C':
                     if not f['pull'] or f['change']<5:continue
+                    if self.v2:
+                        line=self.highs.get(c)
+                        if not (line and f['high']>line and f['bid']>=line and c in self.joint):
+                            continue
+                        extra=dict(line=line,supply=self.flow_time,net=self.joint[c])
                 elif k=='D':
                     if c not in self.joint:continue
                     extra=dict(supply=self.flow_time,net=self.joint[c])
@@ -412,7 +447,7 @@ class Sector:
             if not full:
                 r.pop('used')
             rows[k]=r
-        return dict(version=VERSION,day=self.day,part=self.part,amount=self.amount,since=self.since,
+        return dict(version=version(self.day),extra=len(self.extra),day=self.day,part=self.part,amount=self.amount,since=self.since,
                     ready=self.ready,error=self.error,wait=self.carry_wait,sec=self.sec,accounts=rows,
                     highs=self.highs if full else {},cover=self.cover,eligible=self.eligible,bars=self.bars,rank=self.rank_time,
                     flow=self.flow_time,top=self.top,joint=len(self.joint),failed=self.failed,off=sorted(self.off))

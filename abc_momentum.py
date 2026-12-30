@@ -748,6 +748,11 @@ class Desk:
         return data
 
     def pinned(self,c):
+        if any((a.get('position') or {}).get('code')==c for a in self.sector.accounts.values()):
+            return True
+        # Solo signals need the next quote for both entry and exit.
+        if any(a.position and a.position.get('code')==c for a in self.solo.books.values()):
+            return True
         if self.catalyst and not self.catalyst.error:
             m=self.catalyst.book
             if any(x and x['code']==c for x in (m.held,m.pending)):return True

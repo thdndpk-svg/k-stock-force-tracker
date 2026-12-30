@@ -14,6 +14,41 @@ FIRST = '2026-12-23'
 KEYS = ('L1', 'L2', 'L3m1', 'L3m3', 'L3m5', 'L4')
 WIDTH = {'L3m1':60, 'L3m3':180, 'L3m5':300, 'L4':60}
 VERSION = 1
+V2_DAY = '2027-01-04'
+
+
+def version(day):
+    return 2 if day and day >= V2_DAY else VERSION
+
+
+def triple(rows, volume):
+    # Only completed daily candles. No purchase at a close learned afterwards.
+    bars = sorted(rows.values())
+    if len(bars)<77:
+        return None
+    def avg(i, n):
+        return fmean(r[4] for r in bars[i-n:i])
+    i=len(bars)
+    ma=[avg(i,n) for n in (5,25,75)]
+    if not (ma[0]>ma[1]>ma[2] and all(v>avg(i-1,n) for v,n in zip(ma,(5,25,75)))):
+        return None
+    last=bars[-1]
+    if last[4]<=max(last[1],ma[0]) or bars[-2][4]>=avg(i-1,5):
+        return None
+    # Reject an incomplete pullback or a close through the long average.
+    j=i-1
+    while j>=75 and bars[j-1][4]<=avg(j,5):
+        if bars[j-1][4]<avg(j,75):
+            return None
+        j-=1
+    if j<75:
+        return None
+    vol=[volume.get(r[0],0) for r in bars[-21:]]
+    if min(vol)<=0 or vol[-1]*20<=sum(vol[:-1]):
+        return None
+    return dict(stop=min(r[3] for r in bars[j:-1]),ma=ma,relative=round(vol[-1]/fmean(vol[:-1]),3),
+                day=last[0],close=last[4],bars=[x[:5] for x in bars[-12:]])
+
 
 
 def setup(rows, prior):
@@ -167,6 +202,8 @@ class Paper:
             self.decide(t,'추적선 이탈' if h['partial'] else '돌파 실패')
         elif self.key=='L4' and not h['partial'] and bid>=h['price']+2*h['risk']:
             self.decide(t,'위험폭 2배 도달',True)
+        elif self.key=='T' and bid>=h['price']+3*h['risk']:
+            self.decide(t,'위험폭 3배 도달')
         elif self.key.startswith('L3'):
             if bid>=h['price']+2*h['risk']:self.decide(t,'위험폭 2배 도달')
             elif t-h['buy']>=10*WIDTH[self.key]:self.decide(t,'10봉 한도')
@@ -250,6 +287,8 @@ class Breakout:
         self.error=False
         self.state='이월 확인 중'
         self.screen={}
+        self.triples={}
+        self.triple_count=self.triple_valid=0
         self.leader_levels={}
         self.scanned=self.frozen=self.gaps=0
         self.status='장전 일봉 대기'
@@ -264,24 +303,32 @@ class Breakout:
     def restore(self,record,fund,prev,part):
         data=record['desk']['breakout']
         if (record.get('closed') is not True or record.get('fund')!=fund
-                or record['end']!=session_end(prev,part) or data['version']!=VERSION
+                or record['end']!=session_end(prev,part) or data['version']!=version(self.day)
                 or data['day']!=prev or data['part']!=part or not data['ready'] or data['error']
                 or data['capital']!=self.capital):
             raise ValueError('incomplete session')
-        books={k:Paper(k,self.capital) for k in KEYS}
+        if version(self.day)==2 and (record['desk']['errors'] or record.get('rejected')
+                or not record['end']-10<=record['asof']==record['desk']['sec']<=record['end']
+                or set(data['accounts'])!=(set(KEYS)|{'T'})):
+            raise ValueError('unverified carry')
+        books={k:Paper(k,self.capital) for k in self.accounts}
         for k,a in books.items():a.restore(data['accounts'][k])
         if self.part=='pm':
             self.screen={r['code']:r for r in data['screen']}
             self.scanned,self.frozen,self.status=data['scanned'],data['frozen'],data['status']
             self.opening=deepcopy(data['opening'])
+            self.triple_count=data.get('tripleCount',0)
+            self.triple_valid=data.get('tripleValid',0)
         self.accounts=books
 
     async def load(self,day,days,fund):
         self.day=day
-        if not fund or fund.get('fallback') or fund['amount']!=self.capital:
+        if version(day)==2:
+            self.accounts.setdefault('T',Paper('T',self.capital))
+        if not fund or fund.get('fallback') or fund['amount']!=self.capital or not fund.get('since') or fund['since']>day:
             self.state='원금 확인 보류'
             return
-        if self.part=='pm' or day>max(FIRST,fund['since']):
+        if self.part=='pm' or day>max(V2_DAY if version(day)==2 else FIRST,fund['since']):
             prev,part=(day,'am') if self.part=='pm' else (days[days.index(day)-1],'pm')
             try:
                 record=await asyncio.to_thread(read_session,prev,part)
@@ -299,13 +346,26 @@ class Breakout:
             self.frozen=0
             self.status='장전 확정 시한 경과'
         else:self.frozen=at
-        if self.screen:ranks(self.screen)
+        if not self.frozen:
+            self.triples.clear()
+            self.triple_valid=0
+        self.triple_count=len(self.triples)
+        if self.screen:
+            ranks(self.screen)
+            if version(self.day)==2:
+                limits=[(sum(r['moves'][i] is not None for r in self.screen.values())+49)//50 for i in range(3)]
+                for r in self.screen.values():
+                    r['leader']=any(n is not None and n<=cap for n,cap in zip(r['ranks'],limits))
+                    if r['line'] and not r['leader']:
+                        r.update(line=0,reason='관측 상승률 상위 2% 밖')
+                    elif r['line'] and not r.get('avgVol'):
+                        r.update(line=0,reason='20일 거래량 미확인')
         for a in self.accounts.values():
             h=a.held
             if h:
                 h['age']=days.index(self.day)-days.index(h['day'])
                 r=self.screen.get(h['code'])
-                h['maExit']=bool(r and r['close']<r['ma10'])
+                h['maExit']=bool(a.key in ('L1','L2') and r and r['close']<r['ma10'])
                 if not r and not h.get('decision'):a.last='이평선 미수신 · 기존 손절선 유지'
 
     def reset(self):
@@ -352,10 +412,25 @@ class Breakout:
                 elif self.guard(d,c):a.reject('공시·구독 제한')
                 elif valid:
                     ask,bid=q[2:4]
-                    if p<=signal['line'] or bid<signal['line'] or ask*1000>bid*1002 or ask*100>signal['line']*101:
+                    if k=='T':
+                        if bid<=signal['stop'] or ask*1000>bid*1002:a.reject('저점 이탈·호가 차이')
+                        else:a.enter(signal,t,ask,flow[3])
+                    elif p<=signal['line'] or bid<signal['line'] or ask*1000>bid*1002 or ask*100>signal['line']*101:
                         a.reject('돌파 이탈·호가 차이')
                     elif ask-signal['stop']>ask*signal['maxGap']:a.reject('손절폭 초과')
                     else:a.enter(signal,t,ask,flow[3])
+                continue
+            if k=='T':
+                r=self.triples.get(c)
+                if (self.part!='am' or not self.frozen or not r or t>=self.end-65 or
+                        not valid or self.guard(d,c) or a.cool.get(c,0)>=self.start or
+                        any(v['kind']=='매수' for v in a.events)):
+                    continue
+                if q[3]<=r['stop'] or q[2]*1000>q[3]*1002:continue
+                self.hits[k]+=1
+                a.pending=dict(code=c,name=d.names[c],day=self.day,signal=t,line=r['stop'],
+                               stop=r['stop'],regime=self.regime(t),again=False,setup=r)
+                a.last='5일선 회복 · 후속 매수 호가 대기'
                 continue
             if not prior or t-prior[0]>5 or t>=self.end-65:continue
             if k in WIDTH:
@@ -379,10 +454,15 @@ class Breakout:
                 a.reject('새 수렴 구간 대기')
                 continue
             if not valid or self.guard(d,c):a.reject('호가 부족·공시 제한');continue
+            if k in ('L1','L2') and version(self.day)==2:
+                # Compare cumulative exchange volume against elapsed regular hours.
+                if not r.get('avgVol') or v*max(1,15*3600+30*60-(self.start+32400)%86400)<=r['avgVol']*(t-self.start):
+                    a.reject('거래량 속도 미달')
+                    continue
             if k=='L2':
                 if not r.get('flow'):a.reject('수급 미수신');continue
                 if sum(r['flow'])<=0:a.reject('합산 순매수 미달');continue
-                if q[4]*23400<r['avgValue']*(t-self.start):a.reject('거래대금 속도 미달');continue
+                if q[4]*(23400 if version(self.day)==1 else 15*3600+30*60-(self.start+32400)%86400)<r['avgValue']*(t-self.start):a.reject('거래대금 속도 미달');continue
             if k=='L4' and (q[0]<=0 or p<q[0] or flow[0]<100):
                 a.reject('평균단가·체결강도 미달')
                 continue
@@ -410,6 +490,7 @@ class Breakout:
         return '상승 우세' if up>=.6 else '하락 우세' if sum(v<0 for v in values)>=.6*len(values) else '혼조'
 
     def nearest(self,d,k,t):
+        if k=='T':return None
         options=[]
         for c,(at,p,_) in self.last.items():
             if not 0<=t-at<=5:continue
@@ -440,7 +521,8 @@ class Breakout:
             if k in WIDTH and focus:
                 series=self.bars.get(focus['code'],{}).get(WIDTH[k])
                 if series:x['bars']=[v[:5] for v in series.data]
-        return dict(version=VERSION,day=self.day,part=self.part,capital=self.capital,
+        return dict(version=version(self.day),day=self.day,part=self.part,capital=self.capital,
+                    tripleCount=self.triple_count,tripleValid=self.triple_valid,
                     ready=self.ready,error=self.error,state=self.state,status=self.status,frozen=self.frozen,
                     scanned=self.scanned,valid=len(screen),eligible=sum(bool(x['line']) for x in screen),
                     monitored=len(self.watch),core=len(d.core),regime=self.regime(t),gaps=self.gaps,hits=dict(self.hits),
@@ -487,10 +569,16 @@ async def prepare(book,client,day,days,fund,names):
             try:
                 end=prior
                 rows={}
+                volume={}
                 for _ in range(2):
                     start=(date.fromisoformat(end)-timedelta(days=190)).strftime('%Y%m%d')
                     data=await get(client.daily_chart,c,start,end)
                     page=daily_rows(data,end)
+                    if version(day)==2:
+                        for item in data.get('output2',[]):
+                            v=str(item.get('acml_vol',''))
+                            if v.isdigit() and item.get('stck_bsop_date') in page:
+                                volume[item['stck_bsop_date']]=int(v)
                     if not page:break
                     rows.update(page)
                     if len(rows)>=127 or max(rows)!=prior:break
@@ -502,6 +590,13 @@ async def prepare(book,client,day,days,fund,names):
                         if 150 <= len(rows) < 250:
                             extensions[c] = rows
                 r=setup(rows,prior)
+                if version(day)==2:
+                    vols=[volume.get(k,0) for k in sorted(rows)[-20:]]
+                    r['avgVol']=fmean(vols) if min(vols)>0 else None
+                    if len(rows)>=77 and all(volume.get(k,0)>0 for k in sorted(rows)[-21:]):
+                        book.triple_valid+=1
+                    setup_t=triple(rows,volume)
+                    if setup_t:book.triples[c]=setup_t
                 book.screen[c]=dict(r,code=c,name=name,flow=None)
             except (IndexError,KeyError,ValueError,TypeError):
                 continue
